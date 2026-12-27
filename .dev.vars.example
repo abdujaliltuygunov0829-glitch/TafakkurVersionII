@@ -1,0 +1,47 @@
+# =============================================================================
+# Project TAFAKKUR — Local Worker Environment Template (.dev.vars)
+# Copy to `.dev.vars` for local dev. NEVER commit `.dev.vars` or real keys.
+# =============================================================================
+
+# --- Local Zero-DB Mode (Loopback-only; fails closed with HTTP 500 elsewhere) ---
+DEV_NO_DB=true
+ENVIRONMENT=local
+
+# --- AI Providers (Configure at least 1; 2-3 recommended for free-tier failover) ---
+GEMINI_API_KEY=REPLACE_WITH_FRESH_KEY
+GEMINI_ENDPOINT_MODE=ai_studio
+GEMINI_MODEL_DEBATE=gemini-3.8-flash
+GEMINI_MODEL_JUDGE=gemini-3.8-flash
+GEMINI_MODEL_FAST=gemini-3.5-flash-lite
+
+# Optional fallback providers:
+# GROQ_API_KEY=REPLACE_WITH_GROQ_KEY
+# GROQ_BASE_URL=https://api.groq.com/openai/v1
+# GROQ_MODEL_PRIMARY=openai/gpt-oss-120b
+# GROQ_MODEL_FAST=openai/gpt-oss-20b
+# OPENROUTER_API_KEY=REPLACE_WITH_OPENROUTER_KEY
+# OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+# OPENROUTER_MODEL_PRIMARY=google/gemma-4-31b-it:free
+# OPENROUTER_SITE_URL=https://tafakkur.app
+# OPENROUTER_APP_TITLE=Project TAFAKKUR
+
+# Optional local dev Ollama only:
+# OLLAMA_BASE_URL=http://localhost:11434
+# OLLAMA_MODEL=llama3.1:8b
+
+# --- Routing & CORS ---
+AI_PROVIDER_ORDER=gemini,groq,openrouter
+EVAL_PIPELINE_MODE=parallel
+# Comma-separated exact allowed frontend origins (no wildcard * with credentials)
+ALLOWED_ORIGIN=http://localhost:5173
+
+# --- Supabase (Required when DEV_NO_DB is false/unset) ---
+# SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+# Service-role / secret key (Worker server-only — NEVER expose to frontend)
+# SUPABASE_SERVICE_ROLE_KEY=YOUR_SUPABASE_SERVICE_ROLE_KEY
+# Optional alias accepted if using Supabase's newer secret key naming:
+# SUPABASE_SECRET_KEY=
+# Optional JWKS URL override (defaults to ${SUPABASE_URL}/auth/v1/.well-known/jwks.json):
+# SUPABASE_JWKS_URL=
+# Optional HS256 legacy JWT secret fallback:
+# SUPABASE_JWT_SECRET=

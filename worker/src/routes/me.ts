@@ -1,0 +1,189 @@
+// =============================================================================
+// Project TAFAKKUR — User Profile, Preferences, Privacy Export & Account Wipe
+// Routes: GET /api/me, PATCH /api/me/preferences, GET /api/me/export, DELETE /api/me
+// =============================================================================
+
+import { Hono } from 'hono';
+import { z } from 'zod';
+import {
+  RepositoryConflictError,
+  type TafakkurRepository,
+} from '../db/repository.js';
+import type { WorkerBindings } from '../env.js';
+import type { AuthContextVariables } from '../middleware/auth.js';
+import { parseBoundedJsonBody } from '../middleware/rateLimit.js';
+import { toSafeThinkingReportDTO, toTurnViewDTO } from './dto.js';
+
+const updatePreferencesSchema = z
+  .object({
+    handle: z
+      .string()
+      .trim()
+      .min(3)
+      .max(32)
+      .regex(/^[a-zA-Z0-9_-]+$/, 'Handle may only contain letters, digits, _ and -')
+      .optional(),
+    timezone: z.string().trim().min(1).max(64).optional(),
+    weekly_goal: z.number().int().min(1).max(7).optional(),
+  })
+  .refine(
+    (v) =>
+      v.handle !== undefined ||
+      v.timezone !== undefined ||
+      v.weekly_goal !== undefined,
+    { message: 'At least one preference field must be provided.' },
+  );
+
+export function createMeRoutes(
+  getRepo: (env: WorkerBindings) => TafakkurRepository,
+): Hono<{ Bindings: WorkerBindings; Variables: AuthContextVariables }> {
+  const app = new Hono<{
+    Bindings: WorkerBindings;
+    Variables: AuthContextVariables;
+  }>();
+
+  app.get('/', async (c) => {
+    const userId = c.get('userId');
+    const repo = getRepo(c.env);
+
+    const [profile, thinkingProfile, achievements] = await Promise.all([
+      repo.getUserProfile(userId),
+      repo.getThinkingProfile(userId),
+      repo.listUnlockedAchievements(userId),
+    ]);
+
+    if (!profile) {
+      return c.json(
+        { error: { code: 'NOT_FOUND', message: 'User profile not found.' } },
+        404,
+      );
+    }
+
+    return c.json({
+      profile: {
+        id: profile.id,
+        display_name: profile.display_name,
+        handle: profile.handle,
+        weekly_goal: profile.training_rhythm_target,
+        timezone: profile.timezone,
+        onboarding_completed: profile.onboarding_completed,
+        created_at: profile.created_at,
+      },
+      thinking_profile: thinkingProfile,
+      achievements,
+    });
+  });
+
+  app.patch('/preferences', async (c) => {
+    const userId = c.get('userId');
+    const parsedBody = await parseBoundedJsonBody(c, 16_384);
+    if (!parsedBody.ok) {
+      return c.json(
+        { error: { code: parsedBody.code, message: parsedBody.message } },
+        parsedBody.status,
+      );
+    }
+
+    const validated = updatePreferencesSchema.safeParse(parsedBody.data);
+    if (!validated.success) {
+      return c.json(
+        {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: validated.error.issues[0]?.message ?? 'Invalid preferences.',
+          },
+        },
+        400,
+      );
+    }
+
+    const repo = getRepo(c.env);
+    try {
+      const updated = await repo.updateUserPreferences(userId, validated.data);
+      if (!updated) {
+        return c.json(
+          { error: { code: 'NOT_FOUND', message: 'User profile not found.' } },
+          404,
+        );
+      }
+      return c.json({
+        profile: {
+          id: updated.id,
+          display_name: updated.display_name,
+          handle: updated.handle,
+          weekly_goal: updated.training_rhythm_target,
+          timezone: updated.timezone,
+          onboarding_completed: updated.onboarding_completed,
+          updated_at: updated.updated_at,
+        },
+      });
+    } catch (err) {
+      if (err instanceof RepositoryConflictError) {
+        return c.json(
+          {
+            error: {
+              code: 'HANDLE_TAKEN',
+              message: 'That handle is already in use.',
+            },
+          },
+          409,
+        );
+      }
+      throw err;
+    }
+  });
+
+  app.get('/export', async (c) => {
+    const userId = c.get('userId');
+    const repo = getRepo(c.env);
+
+    const [profile, thinkingProfile, achievements, debates, evaluations] =
+      await Promise.all([
+        repo.getUserProfile(userId),
+        repo.getThinkingProfile(userId),
+        repo.listUnlockedAchievements(userId),
+        repo.listUserDebates(userId, 500, 0),
+        repo.listActiveEvaluationsForUser(userId),
+      ]);
+
+    const evalByDebateId = new Map(
+      evaluations.map((e) => [e.debate_id, toSafeThinkingReportDTO(e.report_json)]),
+    );
+
+    const exportedDebates = await Promise.all(
+      debates.map(async (debate) => {
+        const turns = await repo.listTurnsForDebate(debate.id, userId);
+        return {
+          id: debate.id,
+          topic_id: debate.topic_id,
+          assigned_round1_position: debate.assigned_round1_position,
+          status: debate.status,
+          round1_exit_reason: debate.round1_exit_reason,
+          round2_exit_reason: debate.round2_exit_reason,
+          steelman_exit_reason: debate.steelman_exit_reason,
+          completed_at: debate.completed_at,
+          created_at: debate.created_at,
+          turns: turns.map(toTurnViewDTO),
+          thinking_report: evalByDebateId.get(debate.id) ?? null,
+        };
+      }),
+    );
+
+    return c.json({
+      exported_at: new Date().toISOString(),
+      profile,
+      thinking_profile: thinkingProfile,
+      achievements,
+      debates: exportedDebates,
+    });
+  });
+
+  app.delete('/', async (c) => {
+    const userId = c.get('userId');
+    const repo = getRepo(c.env);
+    await repo.deleteAuthUser(userId);
+    return c.json({ deleted: true });
+  });
+
+  return app;
+}

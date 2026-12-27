@@ -1,0 +1,132 @@
+import fs from 'node:fs';
+
+const initSql = fs.readFileSync('supabase/migrations/001_init.sql', 'utf8');
+const seedSql = fs.readFileSync('supabase/migrations/002_seed.sql', 'utf8');
+const rpcSql = fs.readFileSync('supabase/migrations/003_worker_rpc.sql', 'utf8');
+const finalizeSql = fs.readFileSync('supabase/migrations/004_finalize_evaluation.sql', 'utf8');
+const testSql = fs.readFileSync('supabase/tests/001_schema_rls.sql', 'utf8');
+const rpcTestSql = fs.readFileSync('supabase/tests/002_rpc_and_finalize.sql', 'utf8');
+
+// 1. Check 001_init.sql counts & key invariants
+const enums = [...initSql.matchAll(/create type public\.(\w+) as enum/g)].map(m => m[1]);
+const tables = [...initSql.matchAll(/create table public\.(\w+)/g)].map(m => m[1]);
+const rls = [...initSql.matchAll(/alter table public\.(\w+)\s+enable row level security/g)].map(m => m[1]);
+const policies = [...initSql.matchAll(/create policy (\w+)/g)].map(m => m[1]);
+const triggers = [...initSql.matchAll(/create trigger (\w+)/g)].map(m => m[1]);
+const funcs = [...initSql.matchAll(/create or replace function public\.(\w+)\(\)/g)].map(m => m[1]);
+const searchPaths = [...initSql.matchAll(/set search_path = ''/g)].length;
+const hasUuidV7 = /uuidv7/i.test(initSql.replace(/--.*/g, ''));
+const hasEvidenceDebateIds = /evidence_debate_ids uuid\[\] not null\s+check \(cardinality\(evidence_debate_ids\) >= 1\)/.test(initSql);
+
+console.log('001_init.sql =>', {
+  enums: enums.length,
+  tables: tables.length,
+  rls: rls.length,
+  policies: policies.length,
+  triggers: triggers.length,
+  funcs: funcs.length,
+  searchPaths,
+  hasUuidV7,
+  hasEvidenceDebateIds,
+});
+
+// 2. Validate every jsonb literal in 002_seed.sql
+const jsonMatches = [...seedSql.matchAll(/'((?:''|[^'])*)'::jsonb/g)];
+let badJson = 0;
+for (const [idx, m] of jsonMatches.entries()) {
+  const raw = m[1].replace(/''/g, "'");
+  try {
+    JSON.parse(raw);
+  } catch (e) {
+    badJson++;
+    console.error('Bad JSON #' + idx, e.message);
+  }
+}
+
+const achMatches = [...seedSql.matchAll(/\(\s*'([a-z_]+)',\s*'(?:''|[^'])+',\s*'(common|rare|very_rare|exceptional|legendary)'/g)];
+const topicMatches = [...seedSql.matchAll(/\(\s*'([a-z0-9-]+)',\s*'(?:''|[^'])+',\s*'(technology|education|ethics|work|society|philosophy)'/g)];
+const byCat = {};
+for (const m of topicMatches) byCat[m[2]] = (byCat[m[2]] || 0) + 1;
+
+console.log('002_seed.sql =>', {
+  jsonb_blocks: jsonMatches.length,
+  bad_json: badJson,
+  achievements: achMatches.length,
+  topics: topicMatches.length,
+  by_cat: byCat,
+});
+
+// 3. Validate 003_worker_rpc.sql security invariants
+const rpcFuncs = [...rpcSql.matchAll(/create or replace function public\.(\w+)\(/g)].map(m => m[1]);
+const rpcSearchPaths = [...rpcSql.matchAll(/set search_path = ''/g)].length;
+const rpcRevokes = [...rpcSql.matchAll(/revoke all on function public\.[\s\S]*?from public, anon, authenticated;/g)].length;
+const rpcGrants = [...rpcSql.matchAll(/grant execute on function public\.[\s\S]*?to service_role;/g)].length;
+const rpcHasUuidV7 = /uuidv7/i.test(rpcSql.replace(/--.*/g, ''));
+
+console.log('003_worker_rpc.sql =>', {
+  rpcFuncs,
+  rpcSearchPaths,
+  rpcRevokes,
+  rpcGrants,
+  rpcHasUuidV7,
+});
+
+// 3b. Validate 004_finalize_evaluation.sql security invariants
+const finFuncs = [...finalizeSql.matchAll(/create or replace function public\.(\w+)\(/g)].map(m => m[1]);
+const finSearchPaths = [...finalizeSql.matchAll(/set search_path = ''/g)].length;
+const finRevokes = [...finalizeSql.matchAll(/revoke all on function public\.[\s\S]*?from public, anon, authenticated;/g)].length;
+const finGrants = [...finalizeSql.matchAll(/grant execute on function public\.[\s\S]*?to service_role;/g)].length;
+const finHasUuidV7 = /uuidv7/i.test(finalizeSql.replace(/--.*/g, ''));
+
+console.log('004_finalize_evaluation.sql =>', {
+  finFuncs,
+  finSearchPaths,
+  finRevokes,
+  finGrants,
+  finHasUuidV7,
+});
+
+// 4. Verify plan(N) in pgTAP test files
+const planMatch = testSql.match(/select plan\((\d+)\);/);
+const assertions = [...testSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
+console.log('001_schema_rls.sql =>', {
+  plan: planMatch ? Number(planMatch[1]) : null,
+  actual_assertions: assertions,
+});
+
+const rpcPlanMatch = rpcTestSql.match(/select plan\((\d+)\);/);
+const rpcAssertions = [...rpcTestSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
+console.log('002_rpc_and_finalize.sql =>', {
+  plan: rpcPlanMatch ? Number(rpcPlanMatch[1]) : null,
+  actual_assertions: rpcAssertions,
+});
+
+const errors = [];
+if (enums.length !== 13) errors.push(`Expected 13 enums, got ${enums.length}`);
+if (tables.length !== 13) errors.push(`Expected 13 tables, got ${tables.length}`);
+if (rls.length !== 13) errors.push(`Expected 13 RLS tables, got ${rls.length}`);
+if (policies.length !== 5) errors.push(`Expected 5 RLS policies, got ${policies.length}`);
+if (funcs.length !== 4 || searchPaths !== 4) errors.push(`Expected 4 functions with search_path='', got ${funcs.length}/${searchPaths}`);
+if (hasUuidV7) errors.push('Found uuidv7 in 001_init.sql');
+if (!hasEvidenceDebateIds) errors.push('Missing evidence_debate_ids uuid[] constraint on user_achievements');
+if (badJson > 0) errors.push(`Found ${badJson} invalid JSONB blocks`);
+if (achMatches.length !== 9) errors.push(`Expected 9 achievements, got ${achMatches.length}`);
+if (topicMatches.length !== 15) errors.push(`Expected 15 topics, got ${topicMatches.length}`);
+if (rpcFuncs.length !== 3) errors.push(`Expected 3 RPC functions in 003_worker_rpc.sql, got ${rpcFuncs.length}`);
+if (rpcSearchPaths !== 3) errors.push(`Expected 3 search_path='' in 003_worker_rpc.sql, got ${rpcSearchPaths}`);
+if (rpcRevokes !== 3) errors.push(`Expected 3 revokes in 003_worker_rpc.sql, got ${rpcRevokes}`);
+if (rpcGrants !== 3) errors.push(`Expected 3 service_role grants in 003_worker_rpc.sql, got ${rpcGrants}`);
+if (rpcHasUuidV7) errors.push('Found uuidv7 in 003_worker_rpc.sql');
+if (finFuncs.length !== 1 || finFuncs[0] !== 'finalize_evaluation_atomic') errors.push(`Expected finalize_evaluation_atomic in 004_finalize_evaluation.sql, got ${finFuncs.join(',')}`);
+if (finSearchPaths !== 1) errors.push(`Expected 1 search_path='' in 004_finalize_evaluation.sql, got ${finSearchPaths}`);
+if (finRevokes !== 1) errors.push(`Expected 1 revoke in 004_finalize_evaluation.sql, got ${finRevokes}`);
+if (finGrants !== 1) errors.push(`Expected 1 service_role grant in 004_finalize_evaluation.sql, got ${finGrants}`);
+if (finHasUuidV7) errors.push('Found uuidv7 in 004_finalize_evaluation.sql');
+if (!planMatch || Number(planMatch[1]) !== assertions) errors.push(`pgTAP 001 plan mismatch: plan(${planMatch?.[1]}) vs ${assertions} assertions`);
+if (!rpcPlanMatch || Number(rpcPlanMatch[1]) !== rpcAssertions) errors.push(`pgTAP 002 plan mismatch: plan(${rpcPlanMatch?.[1]}) vs ${rpcAssertions} assertions`);
+
+if (errors.length) {
+  console.error('VALIDATION FAILED:', errors);
+  process.exit(1);
+}
+console.log('STATIC_VALIDATION_OK');

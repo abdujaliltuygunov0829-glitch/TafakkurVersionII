@@ -1,0 +1,121 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Fonts */
+  --font-display: "Cormorant Garamond", Georgia, Cambria, serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Core Obsidian Arena Surfaces */
+  --color-obsidian-950: #07090e;
+  --color-obsidian-900: #0d111a;
+  --color-obsidian-850: #121724;
+  --color-obsidian-800: #182032;
+  --color-ivory-100: #f3efe6;
+  --color-ivory-300: #c6c0b4;
+  --color-ivory-500: #878279;
+
+  /* Accent Glows */
+  --color-accent-gold: #d4a853;
+  --color-accent-indigo: #6366f1;
+
+  /* 9 Chess-Inspired Argument Qualification Tokens */
+  --color-qual-tricky: #c084fc;
+  --color-qual-tricky-bg: rgba(192, 132, 252, 0.16);
+  --color-qual-brilliant: #22d3ee;
+  --color-qual-brilliant-bg: rgba(34, 211, 238, 0.15);
+  --color-qual-best: #34d399;
+  --color-qual-best-bg: rgba(52, 211, 153, 0.14);
+  --color-qual-good: #86efac;
+  --color-qual-good-bg: rgba(134, 239, 172, 0.11);
+  --color-qual-textbook: #d4a853;
+  --color-qual-textbook-bg: rgba(212, 168, 83, 0.14);
+  --color-qual-inaccuracy: #fbbf24;
+  --color-qual-inaccuracy-bg: rgba(251, 191, 36, 0.14);
+  --color-qual-mistake: #fb923c;
+  --color-qual-mistake-bg: rgba(251, 146, 60, 0.15);
+  --color-qual-miss: #94a3b8;
+  --color-qual-miss-bg: rgba(148, 163, 184, 0.1);
+  --color-qual-blunder: #f87171;
+  --color-qual-blunder-bg: rgba(248, 113, 113, 0.16);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-obsidian-950);
+  color: var(--color-ivory-100);
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Layered Glassmorphic Surfaces */
+.glass-panel {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 32, 50, 0.62) 0%,
+    rgba(13, 17, 26, 0.78) 100%
+  );
+  border: 1px solid rgba(243, 239, 230, 0.09);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    0 12px 40px -16px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.glass-subtle {
+  background: rgba(18, 23, 36, 0.56);
+  border: 1px solid rgba(243, 239, 230, 0.07);
+  backdrop-filter: blur(10px);
+}
+
+/* Subtle shimmer reserved strictly for brilliant (!!) and tricky (!*) badges */
+@keyframes tafakkur-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.qual-shimmer-tricky {
+  background-image: linear-gradient(
+    110deg,
+    rgba(192, 132, 252, 0.16) 25%,
+    rgba(244, 114, 182, 0.34) 50%,
+    rgba(192, 132, 252, 0.16) 75%
+  );
+  background-size: 220% 100%;
+  animation: tafakkur-shimmer 4.5s linear infinite;
+}
+
+.qual-shimmer-brilliant {
+  background-image: linear-gradient(
+    110deg,
+    rgba(34, 211, 238, 0.14) 25%,
+    rgba(103, 232, 249, 0.3) 50%,
+    rgba(34, 211, 238, 0.14) 75%
+  );
+  background-size: 220% 100%;
+  animation: tafakkur-shimmer 5.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qual-shimmer-tricky,
+  .qual-shimmer-brilliant {
+    animation: none;
+  }
+}
