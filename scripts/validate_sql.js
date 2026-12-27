@@ -4,8 +4,10 @@ const initSql = fs.readFileSync('supabase/migrations/001_init.sql', 'utf8');
 const seedSql = fs.readFileSync('supabase/migrations/002_seed.sql', 'utf8');
 const rpcSql = fs.readFileSync('supabase/migrations/003_worker_rpc.sql', 'utf8');
 const finalizeSql = fs.readFileSync('supabase/migrations/004_finalize_evaluation.sql', 'utf8');
+const jobsSql = fs.readFileSync('supabase/migrations/005_evaluation_jobs.sql', 'utf8');
 const testSql = fs.readFileSync('supabase/tests/001_schema_rls.sql', 'utf8');
 const rpcTestSql = fs.readFileSync('supabase/tests/002_rpc_and_finalize.sql', 'utf8');
+const jobsTestSql = fs.readFileSync('supabase/tests/003_evaluation_jobs.sql', 'utf8');
 
 // 1. Check 001_init.sql counts & key invariants
 const enums = [...initSql.matchAll(/create type public\.(\w+) as enum/g)].map(m => m[1]);
@@ -86,6 +88,27 @@ console.log('004_finalize_evaluation.sql =>', {
   finHasUuidV7,
 });
 
+// 3c. Validate 005_evaluation_jobs.sql security invariants
+const jobsTables = [...jobsSql.matchAll(/create table public\.(\w+)/g)].map(m => m[1]);
+const jobsRls = [...jobsSql.matchAll(/alter table public\.(\w+)\s+enable row level security/g)].map(m => m[1]);
+const jobsFuncs = [...jobsSql.matchAll(/create or replace function public\.(\w+)\(/g)].map(m => m[1]);
+const jobsSearchPaths = [...jobsSql.matchAll(/set search_path = ''/g)].length;
+const jobsSecDef = [...jobsSql.replace(/--.*/g, '').matchAll(/security definer/gi)].length;
+const jobsRevokes = [...jobsSql.matchAll(/revoke all on function public\.[\s\S]*?from public, anon, authenticated;/g)].length;
+const jobsGrants = [...jobsSql.matchAll(/grant execute on function public\.[\s\S]*?to service_role;/g)].length;
+const jobsHasUuidV7 = /uuidv7/i.test(jobsSql.replace(/--.*/g, ''));
+
+console.log('005_evaluation_jobs.sql =>', {
+  jobsTables,
+  jobsRls,
+  jobsFuncs,
+  jobsSearchPaths,
+  jobsSecDef,
+  jobsRevokes,
+  jobsGrants,
+  jobsHasUuidV7,
+});
+
 // 4. Verify plan(N) in pgTAP test files
 const planMatch = testSql.match(/select plan\((\d+)\);/);
 const assertions = [...testSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
@@ -99,6 +122,13 @@ const rpcAssertions = [...rpcTestSql.matchAll(/select (?:is|throws_ok|lives_ok)\
 console.log('002_rpc_and_finalize.sql =>', {
   plan: rpcPlanMatch ? Number(rpcPlanMatch[1]) : null,
   actual_assertions: rpcAssertions,
+});
+
+const jobsPlanMatch = jobsTestSql.match(/select plan\((\d+)\);/);
+const jobsAssertions = [...jobsTestSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
+console.log('003_evaluation_jobs.sql =>', {
+  plan: jobsPlanMatch ? Number(jobsPlanMatch[1]) : null,
+  actual_assertions: jobsAssertions,
 });
 
 const errors = [];
@@ -122,8 +152,17 @@ if (finSearchPaths !== 1) errors.push(`Expected 1 search_path='' in 004_finalize
 if (finRevokes !== 1) errors.push(`Expected 1 revoke in 004_finalize_evaluation.sql, got ${finRevokes}`);
 if (finGrants !== 1) errors.push(`Expected 1 service_role grant in 004_finalize_evaluation.sql, got ${finGrants}`);
 if (finHasUuidV7) errors.push('Found uuidv7 in 004_finalize_evaluation.sql');
+if (jobsTables.length !== 1 || jobsTables[0] !== 'evaluation_jobs') errors.push(`Expected evaluation_jobs table in 005_evaluation_jobs.sql, got ${jobsTables.join(',')}`);
+if (jobsRls.length !== 1) errors.push(`Expected RLS enabled on evaluation_jobs in 005_evaluation_jobs.sql, got ${jobsRls.length}`);
+if (jobsFuncs.length !== 5) errors.push(`Expected 5 RPC functions in 005_evaluation_jobs.sql, got ${jobsFuncs.length}`);
+if (jobsSearchPaths !== 5) errors.push(`Expected 5 search_path='' in 005_evaluation_jobs.sql, got ${jobsSearchPaths}`);
+if (jobsSecDef !== 5) errors.push(`Expected 5 security definer in 005_evaluation_jobs.sql, got ${jobsSecDef}`);
+if (jobsRevokes !== 5) errors.push(`Expected 5 revokes in 005_evaluation_jobs.sql, got ${jobsRevokes}`);
+if (jobsGrants !== 5) errors.push(`Expected 5 service_role grants in 005_evaluation_jobs.sql, got ${jobsGrants}`);
+if (jobsHasUuidV7) errors.push('Found uuidv7 in 005_evaluation_jobs.sql');
 if (!planMatch || Number(planMatch[1]) !== assertions) errors.push(`pgTAP 001 plan mismatch: plan(${planMatch?.[1]}) vs ${assertions} assertions`);
 if (!rpcPlanMatch || Number(rpcPlanMatch[1]) !== rpcAssertions) errors.push(`pgTAP 002 plan mismatch: plan(${rpcPlanMatch?.[1]}) vs ${rpcAssertions} assertions`);
+if (!jobsPlanMatch || Number(jobsPlanMatch[1]) !== jobsAssertions) errors.push(`pgTAP 003 plan mismatch: plan(${jobsPlanMatch?.[1]}) vs ${jobsAssertions} assertions`);
 
 if (errors.length) {
   console.error('VALIDATION FAILED:', errors);

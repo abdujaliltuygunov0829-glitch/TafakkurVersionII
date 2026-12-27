@@ -199,15 +199,69 @@ ABANDONED ──(POST /resume)──> previous `abandoned_from_status`
 
 ---
 
-### Evaluation & Thinking Report *(Authenticated)*
+### Evaluation & Thinking Report *(Authenticated, Async Checkpointed v1.1)*
 
-#### `POST /api/debates/:id/evaluate` *(Rate-limited, Atomic & Idempotent)*
-- Valid only when `debate.status` is `EVALUATING`, `REFLECTION`, or `COMPLETE`.
-- **Idempotency:**
-  - If an active evaluation already exists for this debate, heals `EVALUATING -> REFLECTION` if needed and returns `{ "report": ThinkingReportDTO, "newly_unlocked_achievements": [], "idempotentHit": true }` with **0 AI calls** and **0 duplicate XP/profile writes**.
-  - On first run, executes the 6-step pipeline (with SHA-256 `evaluation_cache` lookup) and commits `evaluations`, `argument_annotations`, `thinking_profiles`, `user_achievements`, and `EVALUATING -> REFLECTION` inside a single atomic DB transaction (`finalize_evaluation_atomic`).
-- **200:** `{ "report": ThinkingReportDTO, "newly_unlocked_achievements": AchievementBadgeViewDTO[], "idempotentHit": boolean }`
-- **503:** `EVALUATION_UNAVAILABLE` (debate stays in `EVALUATING` for clean client retry).
+Evaluation runs as a durable, single-stage checkpointed job (`public.evaluation_jobs`) so every HTTP call stays strictly within Cloudflare Workers Free subrequest and wall-clock limits.
+
+#### `POST /api/debates/:id/evaluate` *(Rate-limited once per new/resumed job, 0 AI calls)*
+- Valid only when `debate.status` is `EVALUATING`, `REFLECTION`, or `COMPLETE` (`409 INVALID_DEBATE_STATUS` otherwise).
+- **200 (Idempotent Replay):** Active evaluation already exists -> heals `EVALUATING -> REFLECTION` if needed, charges **0** rate-limit quota, makes **0** AI calls:
+  ```json
+  {
+    "status": "completed",
+    "idempotent_hit": true,
+    "evaluation": ThinkingReportDTO,
+    "report": ThinkingReportDTO,
+    "newly_unlocked_achievements": [],
+    "job_id": "uuid | null"
+  }
+  ```
+- **200 (SHA-256 Cache Hit):** `evaluation_cache` matched -> atomically finalizes via `finalize_evaluation_atomic` with **0** AI calls and returns `{ "status": "completed", "cache_hit": true, "evaluation": ThinkingReportDTO, ... }`.
+- **202 (Job Enqueued or Already In-Progress):** If an unfinished (`queued`/`running`) job already exists, returns its current snapshot without double-charging rate limit. Otherwise charges `debate_evaluate` rate limit **once**, creates (or resets a `failed` job preserving `completed_stages` & `stage_outputs`), and returns:
+  ```json
+  {
+    "job_id": "uuid",
+    "debate_id": "uuid",
+    "status": "queued | running",
+    "current_stage": "claim_extraction | eval_logic | eval_evidence | eval_pushback | eval_perspective | cross_side | reflection_writer",
+    "completed_stages": ["string"],
+    "total_stages": 7,
+    "progress_pct": 0,
+    "is_leased": false,
+    "poll_after_ms": 250,
+    "retry_after_ms": null,
+    "next_action": "advance | poll_status",
+    "error": null,
+    "evaluation": null
+  }
+  ```
+
+#### `GET /api/debates/:id/evaluate/status` *(Pure Read-Only, 0 AI calls)*
+- Returns **404 `NOT_FOUND`** if neither an `evaluation_jobs` row nor an active `evaluations` row exists.
+- **200:** Returns the same job snapshot shape (`status: queued | running | completed | failed`, `is_leased`, `poll_after_ms`, `retry_after_ms`, `next_action: advance | poll_status | retry | done`, `error`, and `evaluation: ThinkingReportDTO | null` when `status === "completed"`).
+
+#### `POST /api/debates/:id/evaluate/advance` *(Single-Stage Execution, Atomic Lease)*
+- Does **not** charge rate limit again. Acquires a 45-second atomic lease (`claim_evaluation_job_step`) so concurrent tabs/polls never double-run a stage.
+- **202 (Active Lease Held):** Another request is currently running the stage -> returns `{ "status": "running", "is_leased": true, "poll_after_ms": 1500, "next_action": "poll_status", ... }` with **0 AI calls**.
+- **202 (Stage Checkpointed, More Remain):** Executes **1** stage (capped at `<= 12` AI subrequests), persists output via `save_evaluation_job_stage`, flushes batched `ai_usage_logs` via `ctx.waitUntil()`, and returns updated `progress_pct`, `completed_stages`, `next_action: "advance"`, `poll_after_ms: 250`.
+- **202 (Retryable Stage Error, Below Attempt Cap `3`):** Persists incremented `stage_attempts[stage]` via `fail_evaluation_job_stage(..., permanent=false)` while preserving all earlier `completed_stages` & `stage_outputs`. Sets `Retry-After` header and returns `next_action: "advance"`, `retry_after_ms`.
+- **200 (Final Stage Completed or Idempotent Hit):** On `reflection_writer` completion, writes `evaluation_cache`, calls `finalize_evaluation_atomic` + `complete_evaluation_job`, and returns `{ "status": "completed", "idempotent_hit": false, "evaluation": ThinkingReportDTO, "report": ThinkingReportDTO, "newly_unlocked_achievements": [...], "job_id": "uuid" }`.
+- **503 `EVALUATION_UNAVAILABLE`:** Permanent stage error or attempt cap (`3`) reached -> job marked `failed`. Client can resume from the failed stage (preserving earlier stages) by calling `POST /api/debates/:id/evaluate`.
+- **409 `EVALUATION_JOB_FAILED`:** Calling `/advance` on an already `failed` job without resuming via `POST /evaluate` first.
+
+##### Client Polling Loop Pseudocode
+```ts
+let res = await post(`/api/debates/${debateId}/evaluate`);
+while (res.status === 202) {
+  const body = await res.json();
+  await sleep(body.retry_after_ms ?? body.poll_after_ms ?? 250);
+  res =
+    body.next_action === 'poll_status'
+      ? await get(`/api/debates/${debateId}/evaluate/status`)
+      : await post(`/api/debates/${debateId}/evaluate/advance`);
+}
+// HTTP 200 -> body.evaluation contains the final ThinkingReportDTO
+```
 
 #### `GET /api/debates/:id/report`
 - Valid only when `debate.status` is `REFLECTION` or `COMPLETE` (`409 REPORT_NOT_READY` otherwise).
@@ -225,9 +279,10 @@ ABANDONED ──(POST /resume)──> previous `abandoned_from_status`
   - Hedged `AI_ATTEMPT_TIMEOUT_MS=12000` ms when another fallback model/provider is queued; `AI_REQUEST_TIMEOUT_MS=25000` ms on the final attempt.
   - Intra-provider model fallback on `HTTP_429`, `503`, and `TIMEOUT` (e.g., `gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-helium`, plus optional `OPENROUTER_FALLBACK_MODELS`).
   - Immediate `0ms` failover on `HTTP_429` when another provider remains, plus 1 bounded stage-level cooldown retry (`Retry-After` capped at `10000ms`, default `6000ms`) if all providers fail purely on `HTTP_429`.
-- **Cloudflare Workers Free 50-subrequest budget:**
-  - `ai_usage_logs` are buffered per request and flushed in **1 single batched REST insert** via `ctx.waitUntil()`.
-  - `FallbackAIProvider` caps total upstream AI `fetch()` subrequests at `30` per `/evaluate` invocation (`13` Supabase reads/writes + `1` optional cold-start JWKS fetch + `<= 30` AI = **`<= 44` worst-case**, strictly below Cloudflare's 50-subrequest ceiling).
+- **Cloudflare Workers Free 50-subrequest budget (v1.1 Async Checkpointed Flow):**
+  - `POST /api/debates/:id/evaluate`: **0 AI subrequests** (`<= 7` Supabase REST calls on enqueue, `<= 12` on cache-hit finalization).
+  - `GET /api/debates/:id/evaluate/status`: **0 AI subrequests** (`3` Supabase REST calls).
+  - `POST /api/debates/:id/evaluate/advance`: `<= 12` AI subrequests per stage (`<= 18` total on intermediate stages; `<= 25` worst-case on final `reflection_writer` stage including cache write + atomic finalization + batched `ai_usage_logs` flush via `ctx.waitUntil()`), comfortably below Cloudflare's 50-subrequest ceiling.
 - **Scoring & Cache Parity:**
   - `004_finalize_evaluation.sql` (`finalize_evaluation_atomic`) commits evaluation, annotations, `thinking_profiles`, `user_achievements`, and `EVALUATING -> REFLECTION` atomically under a `FOR UPDATE` debate lock.
   - `evaluation_cache` rehydrates full `EvaluationPipelineBundle` shapes and restamps per-debate IDs identically in both `SupabaseRestRepository` and `InMemoryTafakkurRepository`.

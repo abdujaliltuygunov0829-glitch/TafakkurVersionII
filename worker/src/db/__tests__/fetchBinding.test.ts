@@ -52,7 +52,38 @@ describe('Workerd globalThis.fetch this-binding safety', () => {
     expect(topics).toEqual([]);
 
     await repo.deleteAuthUser('11111111-1111-4111-8111-111111111111');
-    expect(strictFetch.getCallCount()).toBe(2);
+    await repo.getEvaluationJob(
+      '22222222-2222-4222-8222-222222222222',
+      '11111111-1111-4111-8111-111111111111',
+    );
+    await repo.claimEvaluationJobStep({
+      debateId: '22222222-2222-4222-8222-222222222222',
+      userId: '11111111-1111-4111-8111-111111111111',
+      leaseToken: '33333333-3333-4333-8333-333333333333',
+      leaseSeconds: 45,
+    });
+    await repo.saveEvaluationJobStage({
+      jobId: '44444444-4444-4444-8444-444444444444',
+      leaseToken: '33333333-3333-4333-8333-333333333333',
+      stage: 'claim_extraction',
+      output: { claims: [] },
+      nextStage: 'eval_logic',
+      completedStages: ['claim_extraction'],
+    });
+    await repo.failEvaluationJobStage({
+      jobId: '44444444-4444-4444-8444-444444444444',
+      leaseToken: '33333333-3333-4333-8333-333333333333',
+      stage: 'eval_logic',
+      errorCode: 'RATE_LIMITED',
+      errorMessage: '429',
+      permanent: false,
+    });
+    await repo.completeEvaluationJob({
+      jobId: '44444444-4444-4444-8444-444444444444',
+      leaseToken: '33333333-3333-4333-8333-333333333333',
+      evaluationId: '55555555-5555-4555-8555-555555555555',
+    });
+    expect(strictFetch.getCallCount()).toBe(7);
   });
 
   it('SupabaseRestRepository does not bind `this` to the instance when custom fetchImpl is provided', async () => {

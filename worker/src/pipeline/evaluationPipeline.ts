@@ -14,6 +14,15 @@ import {
   type EvaluationVersionBundle,
 } from '../../../shared/config/versions.js';
 import type {
+  ClaimExtractionOutput,
+  CrossSideOutput,
+  EvalEvidenceOutput,
+  EvalLogicOutput,
+  EvalPerspectiveOutput,
+  EvalPushbackOutput,
+  ReflectionWriterOutput,
+} from '../../../shared/schemas/ai.js';
+import type {
   AchievementBadgeViewDTO,
   ConfidenceLevel,
   DebatePosition,
@@ -46,7 +55,43 @@ import {
   type PersistedAnnotationRecord,
 } from '../engine/aggregator.js';
 import { computeEvaluationInputHash } from '../engine/hashCache.js';
-import { runPrePass, type RawTurnInput } from '../engine/prePass.js';
+import {
+  runPrePass,
+  type PrePassResult,
+  type RawTurnInput,
+} from '../engine/prePass.js';
+
+export const EVALUATION_JOB_STAGES = [
+  'claim_extraction',
+  'eval_logic',
+  'eval_evidence',
+  'eval_pushback',
+  'eval_perspective',
+  'cross_side',
+  'reflection_writer',
+] as const;
+
+export type EvaluationJobStage = (typeof EVALUATION_JOB_STAGES)[number];
+
+export interface EvaluationStageOutputs {
+  readonly claim_extraction?: ClaimExtractionOutput;
+  readonly eval_logic?: EvalLogicOutput;
+  readonly eval_evidence?: EvalEvidenceOutput;
+  readonly eval_pushback?: EvalPushbackOutput;
+  readonly eval_perspective?: EvalPerspectiveOutput;
+  readonly cross_side?: CrossSideOutput;
+  readonly reflection_writer?: ReflectionWriterOutput;
+}
+
+export function getNextEvaluationStage(
+  stage: EvaluationJobStage,
+): EvaluationJobStage | 'completed' {
+  const idx = EVALUATION_JOB_STAGES.indexOf(stage);
+  if (idx < 0 || idx >= EVALUATION_JOB_STAGES.length - 1) {
+    return 'completed';
+  }
+  return EVALUATION_JOB_STAGES[idx + 1]!;
+}
 
 export class EvaluationPipelineError extends Error {
   readonly code: string;
@@ -499,4 +544,463 @@ export async function runEvaluationPipeline(
   }
 
   return bundle;
+}
+
+export interface PreparedEvaluationContext {
+  readonly prePass: PrePassResult;
+  readonly inputHash: string;
+  readonly versions: EvaluationVersionBundle;
+  readonly validTurnCodes: readonly string[];
+  readonly validTurnIds: readonly string[];
+  readonly callCtx: {
+    readonly userId: string;
+    readonly debateId: string;
+    readonly validTurnCodes: readonly string[];
+    readonly validTurnIds: readonly string[];
+  };
+}
+
+export async function prepareEvaluationContext(input: {
+  readonly debateId: string;
+  readonly userId: string;
+  readonly topicId: string;
+  readonly assignedRound1Position: DebatePosition;
+  readonly turns: readonly RawTurnInput[];
+  readonly round1ExitReason: ExitReason | null;
+  readonly round2ExitReason: ExitReason | null;
+  readonly steelmanExitReason: ExitReason | null;
+  readonly versions?: EvaluationVersionBundle;
+}): Promise<PreparedEvaluationContext> {
+  const versions = input.versions ?? getDefaultEvaluationVersions();
+  const prePass = runPrePass({
+    turns: input.turns,
+    round1_exit_reason: input.round1ExitReason,
+    round2_exit_reason: input.round2ExitReason,
+    steelman_exit_reason: input.steelmanExitReason,
+  });
+  const inputHash = await computeEvaluationInputHash({
+    topic_id: input.topicId,
+    assigned_round1_position: input.assignedRound1Position,
+    turns: prePass.indexed_turns,
+    pipeline_version: versions.pipeline_version,
+    rubric_version: versions.rubric_version,
+    qualification_rules_version: versions.qualification_rules_version,
+    scoring_config_version: versions.scoring_config_version,
+    prompt_version: versions.prompt_version,
+  });
+  const validTurnCodes = prePass.indexed_turns.map((t) => t.turn_code);
+  const validTurnIds = prePass.indexed_turns.map((t) => t.id);
+
+  return {
+    prePass,
+    inputHash,
+    versions,
+    validTurnCodes,
+    validTurnIds,
+    callCtx: {
+      userId: input.userId,
+      debateId: input.debateId,
+      validTurnCodes,
+      validTurnIds,
+    },
+  };
+}
+
+export function restampCachedEvaluationBundle(
+  cached: EvaluationPipelineBundle,
+  params: {
+    readonly evaluationId: string;
+    readonly debateId: string;
+    readonly userId: string;
+    readonly inputHash: string;
+    readonly newlyUnlockedAchievements?: readonly AchievementBadgeViewDTO[];
+    readonly createdAt?: string;
+  },
+): EvaluationPipelineBundle {
+  const createdAt = params.createdAt ?? new Date().toISOString();
+  const restampedReport: ThinkingReportDTO = {
+    ...cached.clientReport,
+    evaluation_id: params.evaluationId,
+    debate_id: params.debateId,
+    newly_unlocked_achievements: params.newlyUnlockedAchievements ?? [],
+    created_at: createdAt,
+  };
+  const restampedRow: PersistedEvaluationRow = {
+    ...cached.evaluationRow,
+    id: params.evaluationId,
+    debate_id: params.debateId,
+    user_id: params.userId,
+    report_json: restampedReport,
+    input_hash: params.inputHash,
+  };
+  return {
+    ...cached,
+    evaluationRow: restampedRow,
+    clientReport: restampedReport,
+    inputHash: params.inputHash,
+    servedFromCache: true,
+    stageUsage: [],
+  };
+}
+
+export interface RunSingleStageInput {
+  readonly stage: EvaluationJobStage;
+  readonly evaluationId: string;
+  readonly debateId: string;
+  readonly userId: string;
+  readonly topic: TopicPromptContext;
+  readonly assignedRound1Position: DebatePosition;
+  readonly round1ExitReason: ExitReason | null;
+  readonly round2ExitReason: ExitReason | null;
+  readonly steelmanExitReason: ExitReason | null;
+  readonly prepared: PreparedEvaluationContext;
+  readonly priorOutputs: EvaluationStageOutputs;
+  readonly aiProvider: AIProvider;
+  readonly createdAt?: string;
+}
+
+export interface RunSingleStageResult {
+  readonly stage: EvaluationJobStage;
+  readonly output: unknown;
+  readonly nextStage: EvaluationJobStage | 'completed';
+  readonly usage: StageCallSummary;
+}
+
+/**
+ * Executes exactly ONE checkpointed stage of the 7-stage evaluation pipeline
+ * using validated prior stage outputs from durable storage.
+ */
+export async function runSingleEvaluationStage(
+  input: RunSingleStageInput,
+): Promise<RunSingleStageResult> {
+  const { stage, prepared, priorOutputs } = input;
+  const { prePass, validTurnCodes, validTurnIds, callCtx, versions } = prepared;
+  const createdAt = input.createdAt ?? new Date().toISOString();
+  const nextStage = getNextEvaluationStage(stage);
+
+  switch (stage) {
+    case 'claim_extraction': {
+      const res = await input.aiProvider.extractClaims({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        indexed_turns: prePass.indexed_turns,
+        context: callCtx,
+      });
+      assertGrounded('claim_extraction', res.data, validTurnCodes, validTurnIds);
+      const clean = sanitizeClaimExtractionUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('claim_extraction', res),
+      };
+    }
+
+    case 'eval_logic': {
+      if (!priorOutputs.claim_extraction) {
+        throw new EvaluationPipelineError(
+          'MISSING_PRIOR_STAGE',
+          'eval_logic',
+          'Missing claim_extraction output before eval_logic.',
+        );
+      }
+      const res = await input.aiProvider.evaluateLogic({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        indexed_turns: prePass.indexed_turns,
+        claims: priorOutputs.claim_extraction,
+        context: callCtx,
+      });
+      assertGrounded('eval_logic', res.data, validTurnCodes, validTurnIds);
+      const clean = sanitizeEvalLogicUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('eval_logic', res),
+      };
+    }
+
+    case 'eval_evidence': {
+      if (!priorOutputs.claim_extraction) {
+        throw new EvaluationPipelineError(
+          'MISSING_PRIOR_STAGE',
+          'eval_evidence',
+          'Missing claim_extraction output before eval_evidence.',
+        );
+      }
+      const res = await input.aiProvider.evaluateEvidence({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        indexed_turns: prePass.indexed_turns,
+        claims: priorOutputs.claim_extraction,
+        context: callCtx,
+      });
+      assertGrounded('eval_evidence', res.data, validTurnCodes, validTurnIds);
+      const clean = sanitizeEvalEvidenceUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('eval_evidence', res),
+      };
+    }
+
+    case 'eval_pushback': {
+      if (!priorOutputs.claim_extraction) {
+        throw new EvaluationPipelineError(
+          'MISSING_PRIOR_STAGE',
+          'eval_pushback',
+          'Missing claim_extraction output before eval_pushback.',
+        );
+      }
+      const res = await input.aiProvider.evaluatePushback({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        indexed_turns: prePass.indexed_turns,
+        claims: priorOutputs.claim_extraction,
+        context: callCtx,
+      });
+      assertGrounded('eval_pushback', res.data, validTurnCodes, validTurnIds);
+      const clean = sanitizeEvalPushbackUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('eval_pushback', res),
+      };
+    }
+
+    case 'eval_perspective': {
+      if (!priorOutputs.claim_extraction) {
+        throw new EvaluationPipelineError(
+          'MISSING_PRIOR_STAGE',
+          'eval_perspective',
+          'Missing claim_extraction output before eval_perspective.',
+        );
+      }
+      const res = await input.aiProvider.evaluatePerspective({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        indexed_turns: prePass.indexed_turns,
+        claims: priorOutputs.claim_extraction,
+        context: callCtx,
+      });
+      assertGrounded('eval_perspective', res.data, validTurnCodes, validTurnIds);
+      const clean = sanitizeEvalPerspectiveUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('eval_perspective', res),
+      };
+    }
+
+    case 'cross_side': {
+      if (!priorOutputs.claim_extraction) {
+        throw new EvaluationPipelineError(
+          'MISSING_PRIOR_STAGE',
+          'cross_side',
+          'Missing claim_extraction output before cross_side.',
+        );
+      }
+      const res = await input.aiProvider.compareSides({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        indexed_turns: prePass.indexed_turns,
+        claims: priorOutputs.claim_extraction,
+        context: callCtx,
+      });
+      assertGrounded('cross_side', res.data, validTurnCodes, validTurnIds);
+      const clean = sanitizeCrossSideUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('cross_side', res),
+      };
+    }
+
+    case 'reflection_writer': {
+      if (
+        !priorOutputs.claim_extraction ||
+        !priorOutputs.eval_logic ||
+        !priorOutputs.eval_evidence ||
+        !priorOutputs.eval_pushback ||
+        !priorOutputs.eval_perspective ||
+        !priorOutputs.cross_side
+      ) {
+        throw new EvaluationPipelineError(
+          'MISSING_PRIOR_STAGE',
+          'reflection_writer',
+          'Missing prior stage outputs before reflection_writer.',
+        );
+      }
+
+      // Lock Step 4 deterministic scores/bands/annotations BEFORE Step 5 prose
+      const lockedAggregated = aggregateEvaluation({
+        evaluation_id: input.evaluationId,
+        debate_id: input.debateId,
+        created_at: createdAt,
+        versions,
+        pre_pass: prePass,
+        claim_extraction: priorOutputs.claim_extraction,
+        eval_logic: priorOutputs.eval_logic,
+        eval_evidence: priorOutputs.eval_evidence,
+        eval_pushback: priorOutputs.eval_pushback,
+        eval_perspective: priorOutputs.eval_perspective,
+        cross_side: priorOutputs.cross_side,
+      });
+
+      const roundExitReasons: Record<DebateRound, ExitReason | null> = {
+        ROUND_1: input.round1ExitReason,
+        ROUND_2: input.round2ExitReason,
+        STEELMAN: input.steelmanExitReason,
+      };
+
+      const res = await input.aiProvider.generateReflection({
+        topic: input.topic,
+        assigned_round1_position: input.assignedRound1Position,
+        pre_pass: prePass,
+        bands: lockedAggregated.bands,
+        annotations: lockedAggregated.annotations,
+        round_exit_reasons: roundExitReasons,
+        cross_side: priorOutputs.cross_side,
+        context: callCtx,
+      });
+      assertGrounded(
+        'reflection_writer',
+        res.data,
+        validTurnCodes,
+        validTurnIds,
+      );
+      const clean = sanitizeReflectionUserCitations(
+        res.data,
+        prePass.indexed_turns,
+      );
+      return {
+        stage,
+        output: clean,
+        nextStage,
+        usage: summarizeStage('reflection_writer', res),
+      };
+    }
+  }
+}
+
+/**
+ * Deterministically assembles the final EvaluationPipelineBundle from all 7
+ * checkpointed stage outputs without re-invoking any LLM.
+ */
+export function buildEvaluationBundleFromStageOutputs(input: {
+  readonly evaluationId: string;
+  readonly debateId: string;
+  readonly userId: string;
+  readonly prepared: PreparedEvaluationContext;
+  readonly stageOutputs: Required<EvaluationStageOutputs>;
+  readonly primaryProvider: AIProviderName;
+  readonly primaryModel: string;
+  readonly newlyUnlockedAchievements?: readonly AchievementBadgeViewDTO[];
+  readonly createdAt?: string;
+}): EvaluationPipelineBundle {
+  const createdAt = input.createdAt ?? new Date().toISOString();
+  const { prePass, inputHash, versions } = input.prepared;
+  const {
+    claim_extraction,
+    eval_logic,
+    eval_evidence,
+    eval_pushback,
+    eval_perspective,
+    cross_side,
+    reflection_writer,
+  } = input.stageOutputs;
+
+  const lockedAggregated = aggregateEvaluation({
+    evaluation_id: input.evaluationId,
+    debate_id: input.debateId,
+    created_at: createdAt,
+    versions,
+    pre_pass: prePass,
+    claim_extraction,
+    eval_logic,
+    eval_evidence,
+    eval_pushback,
+    eval_perspective,
+    cross_side,
+    newly_unlocked_achievements: input.newlyUnlockedAchievements,
+  });
+
+  const finalAggregated = aggregateEvaluation({
+    evaluation_id: input.evaluationId,
+    debate_id: input.debateId,
+    created_at: createdAt,
+    versions,
+    pre_pass: prePass,
+    claim_extraction,
+    eval_logic,
+    eval_evidence,
+    eval_pushback,
+    eval_perspective,
+    cross_side,
+    reflection_writer,
+    newly_unlocked_achievements: input.newlyUnlockedAchievements,
+  });
+
+  const evaluationRow: PersistedEvaluationRow = {
+    id: input.evaluationId,
+    debate_id: input.debateId,
+    user_id: input.userId,
+    is_active: true,
+    provider: input.primaryProvider,
+    model: input.primaryModel,
+    prompt_version: versions.prompt_version,
+    rubric_version: versions.rubric_version,
+    pipeline_version: versions.pipeline_version,
+    qualification_rules_version: versions.qualification_rules_version,
+    scoring_config_version: versions.scoring_config_version,
+    clarity_band: lockedAggregated.bands.clarity,
+    evidence_band: lockedAggregated.bands.evidence,
+    logic_band: lockedAggregated.bands.logic,
+    pushback_band: lockedAggregated.bands.pushback,
+    steelman_band: lockedAggregated.bands.steelman,
+    consistency_band: lockedAggregated.bands.consistency,
+    overall_confidence: lockedAggregated.overall_confidence,
+    checklist_flags_json: lockedAggregated.checklist_flags,
+    cross_side_analysis_json: {
+      round1_strength_band: cross_side.round1_strength_band,
+      round2_strength_band: cross_side.round2_strength_band,
+      evidential_asymmetry_count: cross_side.evidential_asymmetry_count,
+      double_standard_detected: cross_side.double_standard_detected,
+      double_standard_citations: cross_side.double_standard_citations,
+    },
+    report_json: finalAggregated.client_report,
+    input_hash: inputHash,
+  };
+
+  return {
+    evaluationRow,
+    annotationRows: lockedAggregated.annotations,
+    clientReport: finalAggregated.client_report,
+    inputHash,
+    servedFromCache: false,
+    stageUsage: [],
+  };
 }

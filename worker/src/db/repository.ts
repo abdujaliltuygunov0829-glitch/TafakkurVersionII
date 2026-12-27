@@ -25,6 +25,8 @@ import type { DebateHistorySummary } from '../engine/achievements.js';
 import type { PersistedAnnotationRecord } from '../engine/aggregator.js';
 import type {
   EvaluationCacheAdapter,
+  EvaluationJobStage,
+  EvaluationStageOutputs,
   PersistedEvaluationRow,
 } from '../pipeline/evaluationPipeline.js';
 
@@ -195,6 +197,34 @@ export interface FinalizeEvaluationAtomicResult {
   readonly evaluation_id: string;
 }
 
+export type EvaluationJobStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+export interface EvaluationJobRecord {
+  readonly id: string;
+  readonly debate_id: string;
+  readonly user_id: string;
+  readonly status: EvaluationJobStatus;
+  readonly current_stage: EvaluationJobStage | 'completed';
+  readonly completed_stages: readonly EvaluationJobStage[];
+  readonly stage_outputs: EvaluationStageOutputs;
+  readonly meta: Readonly<Record<string, unknown>>;
+  readonly stage_attempts: Readonly<Partial<Record<EvaluationJobStage, number>>>;
+  readonly lease_token: string | null;
+  readonly lease_until: string | null;
+  readonly evaluation_id: string | null;
+  readonly error_code: string | null;
+  readonly error_message: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly completed_at: string | null;
+}
+
+export interface ClaimEvaluationJobResult {
+  readonly claimed: boolean;
+  readonly reason: 'claimed' | 'leased' | 'completed' | 'failed' | 'not_found';
+  readonly job: EvaluationJobRecord | null;
+}
+
 export interface TafakkurRepository {
   getUserProfile(userId: string): Promise<UserProfileRecord | null>;
   updateUserPreferences(
@@ -272,6 +302,45 @@ export interface TafakkurRepository {
   finalizeEvaluationAtomic(
     input: FinalizeEvaluationAtomicInput,
   ): Promise<FinalizeEvaluationAtomicResult>;
+
+  getEvaluationJob(
+    debateId: string,
+    userId: string,
+  ): Promise<EvaluationJobRecord | null>;
+  createOrResetEvaluationJob(input: {
+    readonly debateId: string;
+    readonly userId: string;
+    readonly resetIfFailed?: boolean;
+  }): Promise<EvaluationJobRecord>;
+  claimEvaluationJobStep(input: {
+    readonly debateId: string;
+    readonly userId: string;
+    readonly leaseToken: string;
+    readonly leaseSeconds: number;
+  }): Promise<ClaimEvaluationJobResult>;
+  saveEvaluationJobStage(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly stage: EvaluationJobStage;
+    readonly output: unknown;
+    readonly nextStage: EvaluationJobStage | 'completed';
+    readonly completedStages: readonly EvaluationJobStage[];
+    readonly meta?: Readonly<Record<string, unknown>>;
+  }): Promise<EvaluationJobRecord>;
+  failEvaluationJobStage(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly stage: EvaluationJobStage;
+    readonly errorCode: string;
+    readonly errorMessage: string;
+    readonly permanent: boolean;
+    readonly maxAttempts?: number;
+  }): Promise<EvaluationJobRecord>;
+  completeEvaluationJob(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly evaluationId: string;
+  }): Promise<EvaluationJobRecord>;
 
   listCompletedHistoryForAchievements(
     userId: string,

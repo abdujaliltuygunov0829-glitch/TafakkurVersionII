@@ -12,7 +12,9 @@ import {
   RepositoryConflictError,
   type AchievementCatalogItem,
   type AppendTurnInput,
+  type ClaimEvaluationJobResult,
   type DebateRecord,
+  type EvaluationJobRecord,
   type FinalizeEvaluationAtomicInput,
   type FinalizeEvaluationAtomicResult,
   type StoredEvaluationRecord,
@@ -27,10 +29,12 @@ import type { DebateHistorySummary } from '../../engine/achievements.js';
 import type { PersistedAnnotationRecord } from '../../engine/aggregator.js';
 import { normalizeSupabaseUrl, type WorkerBindings } from '../../env.js';
 import { createApp, handleScheduled } from '../../index.js';
-import type {
-  EvaluationCacheAdapter,
-  EvaluationPipelineBundle,
-  PersistedEvaluationRow,
+import {
+  EVALUATION_JOB_STAGES,
+  type EvaluationCacheAdapter,
+  type EvaluationJobStage,
+  type EvaluationPipelineBundle,
+  type PersistedEvaluationRow,
 } from '../../pipeline/evaluationPipeline.js';
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
@@ -78,6 +82,7 @@ class InMemoryRepository implements TafakkurRepository {
   debates = new Map<string, DebateRecord>();
   turns = new Map<string, TurnRecord[]>();
   evaluations = new Map<string, StoredEvaluationRecord>();
+  evaluationJobs = new Map<string, EvaluationJobRecord>();
   annotations = new Map<string, readonly PersistedAnnotationRecord[]>();
   unlockedAchievements = new Map<string, UnlockedAchievementView[]>();
   cache = new Map<string, EvaluationPipelineBundle>();
@@ -421,6 +426,174 @@ class InMemoryRepository implements TafakkurRepository {
       await this.updateDebate(debateId, userId, { status: 'REFLECTION' });
     }
     return { already_existed: false, evaluation_id: saved.id };
+  }
+
+  async getEvaluationJob(
+    debateId: string,
+    userId: string,
+  ): Promise<EvaluationJobRecord | null> {
+    const job = this.evaluationJobs.get(debateId);
+    if (!job || job.user_id !== userId) return null;
+    return job;
+  }
+
+  async createOrResetEvaluationJob(input: {
+    debateId: string;
+    userId: string;
+    resetIfFailed?: boolean;
+  }): Promise<EvaluationJobRecord> {
+    const existing = await this.getEvaluationJob(input.debateId, input.userId);
+    const now = new Date().toISOString();
+    if (existing) {
+      if (existing.status === 'failed' && input.resetIfFailed) {
+        const reset: EvaluationJobRecord = {
+          ...existing,
+          status: 'queued',
+          stage_attempts: {},
+          lease_token: null,
+          lease_until: null,
+          error_code: null,
+          error_message: null,
+          updated_at: now,
+        };
+        this.evaluationJobs.set(input.debateId, reset);
+        return reset;
+      }
+      return existing;
+    }
+    const created: EvaluationJobRecord = {
+      id: crypto.randomUUID(),
+      debate_id: input.debateId,
+      user_id: input.userId,
+      status: 'queued',
+      current_stage: 'claim_extraction',
+      completed_stages: [],
+      stage_outputs: {},
+      meta: {},
+      stage_attempts: {},
+      lease_token: null,
+      lease_until: null,
+      evaluation_id: null,
+      error_code: null,
+      error_message: null,
+      created_at: now,
+      updated_at: now,
+      completed_at: null,
+    };
+    this.evaluationJobs.set(input.debateId, created);
+    return created;
+  }
+
+  async claimEvaluationJobStep(input: {
+    debateId: string;
+    userId: string;
+    leaseToken: string;
+    leaseSeconds: number;
+  }): Promise<ClaimEvaluationJobResult> {
+    const job = await this.getEvaluationJob(input.debateId, input.userId);
+    if (!job) return { claimed: false, reason: 'not_found', job: null };
+    if (job.status === 'completed') return { claimed: false, reason: 'completed', job };
+    if (job.status === 'failed') return { claimed: false, reason: 'failed', job };
+    const nowMs = Date.now();
+    if (job.lease_until && new Date(job.lease_until).getTime() > nowMs) {
+      return { claimed: false, reason: 'leased', job };
+    }
+    const claimed: EvaluationJobRecord = {
+      ...job,
+      status: 'running',
+      lease_token: input.leaseToken,
+      lease_until: new Date(nowMs + Math.max(input.leaseSeconds, 5) * 1000).toISOString(),
+      updated_at: new Date(nowMs).toISOString(),
+    };
+    this.evaluationJobs.set(input.debateId, claimed);
+    return { claimed: true, reason: 'claimed', job: claimed };
+  }
+
+  async saveEvaluationJobStage(input: {
+    jobId: string;
+    leaseToken: string;
+    stage: EvaluationJobStage;
+    output: unknown;
+    nextStage: EvaluationJobStage | 'completed';
+    completedStages: readonly EvaluationJobStage[];
+    meta?: Readonly<Record<string, unknown>>;
+  }): Promise<EvaluationJobRecord> {
+    const job = [...this.evaluationJobs.values()].find((j) => j.id === input.jobId);
+    if (!job || job.lease_token !== input.leaseToken) {
+      throw new Error('Invalid or expired lease token');
+    }
+    const updated: EvaluationJobRecord = {
+      ...job,
+      status: 'queued',
+      current_stage: input.nextStage,
+      completed_stages: [...input.completedStages],
+      stage_outputs: { ...job.stage_outputs, [input.stage]: input.output },
+      meta: { ...job.meta, ...(input.meta ?? {}) },
+      lease_token: null,
+      lease_until: null,
+      error_code: null,
+      error_message: null,
+      updated_at: new Date().toISOString(),
+    };
+    this.evaluationJobs.set(job.debate_id, updated);
+    return updated;
+  }
+
+  async failEvaluationJobStage(input: {
+    jobId: string;
+    leaseToken: string;
+    stage: EvaluationJobStage;
+    errorCode: string;
+    errorMessage: string;
+    permanent: boolean;
+    maxAttempts?: number;
+  }): Promise<EvaluationJobRecord> {
+    const job = [...this.evaluationJobs.values()].find((j) => j.id === input.jobId);
+    if (!job || job.lease_token !== input.leaseToken) {
+      throw new Error('Invalid or expired lease token');
+    }
+    const nextAttempts = (job.stage_attempts[input.stage] ?? 0) + 1;
+    const isFailed = input.permanent || nextAttempts >= Math.max(input.maxAttempts ?? 3, 1);
+    const updated: EvaluationJobRecord = {
+      ...job,
+      status: isFailed ? 'failed' : 'queued',
+      stage_attempts: { ...job.stage_attempts, [input.stage]: nextAttempts },
+      lease_token: null,
+      lease_until: null,
+      error_code: input.errorCode,
+      error_message: input.errorMessage.slice(0, 500),
+      updated_at: new Date().toISOString(),
+    };
+    this.evaluationJobs.set(job.debate_id, updated);
+    return updated;
+  }
+
+  async completeEvaluationJob(input: {
+    jobId: string;
+    leaseToken: string;
+    evaluationId: string;
+  }): Promise<EvaluationJobRecord> {
+    const job = [...this.evaluationJobs.values()].find((j) => j.id === input.jobId);
+    if (!job || job.lease_token !== input.leaseToken) {
+      throw new Error('Invalid or expired lease token');
+    }
+    const now = new Date().toISOString();
+    const updated: EvaluationJobRecord = {
+      ...job,
+      status: 'completed',
+      current_stage: 'completed',
+      completed_stages: [...EVALUATION_JOB_STAGES],
+      stage_outputs: {},
+      evaluation_id: input.evaluationId,
+      lease_token: null,
+      lease_until: null,
+      error_code: null,
+      error_message: null,
+      completed_at: now,
+      updated_at: now,
+    };
+    this.evaluationJobs.set(job.debate_id, updated);
+    return updated;
   }
 
   async listCompletedHistoryForAchievements(
@@ -968,19 +1141,34 @@ describe('Hono Worker API Integration', () => {
       ).status,
     ).toBe(200);
 
-    // 6. Evaluate -> idempotent second call uses 0 extra AI calls
-    const eval1Res = await app.request(
+    // 6. Async Evaluate (202 enqueue with 0 AI calls -> 7 x /advance -> 200 -> idempotent replay)
+    const evalStartRes = await app.request(
       `/api/debates/${debateId}/evaluate`,
       { method: 'POST', headers: authA },
       TEST_ENV,
     );
-    expect(eval1Res.status).toBe(200);
-    const eval1Json = (await eval1Res.json()) as {
-      idempotentHit: boolean;
-      report: unknown;
-    };
-    expect(eval1Json.idempotentHit).toBe(false);
-    assertNoForbiddenKeys(eval1Json);
+    expect(evalStartRes.status).toBe(202);
+    expect(ai.getEvalCalls()).toBe(0);
+
+    let finalEvalJson: { idempotentHit: boolean; report: unknown } | null = null;
+    for (let step = 0; step < 7; step += 1) {
+      const advRes = await app.request(
+        `/api/debates/${debateId}/evaluate/advance`,
+        { method: 'POST', headers: authA },
+        TEST_ENV,
+      );
+      if (step < 6) {
+        expect(advRes.status).toBe(202);
+      } else {
+        expect(advRes.status).toBe(200);
+        finalEvalJson = (await advRes.json()) as {
+          idempotentHit: boolean;
+          report: unknown;
+        };
+      }
+    }
+    expect(finalEvalJson?.idempotentHit).toBe(false);
+    assertNoForbiddenKeys(finalEvalJson);
 
     const callsAfterFirst = ai.getEvalCalls();
     expect(callsAfterFirst).toBe(7);
@@ -1064,25 +1252,37 @@ describe('Hono Worker API Integration', () => {
     expect(turnErrJson.error.code).toBe('AI_UNAVAILABLE');
     expect(turnErrJson.savedUserTurn.content).toBe('Important user argument.');
 
-    // Outage on /evaluate -> 503 keeps EVALUATING; retry succeeds
+    // Outage on /evaluate/advance -> 202 retryable keeps EVALUATING; subsequent advances succeed
     await repo.updateDebate(debate.id, USER_A, { status: 'EVALUATING' });
-    ai.setFailNextEval(true);
-    const evalErr = await app.request(
+    const enqueueRes = await app.request(
       `/api/debates/${debate.id}/evaluate`,
       { method: 'POST', headers: authA },
       TEST_ENV,
     );
-    expect(evalErr.status).toBe(503);
+    expect(enqueueRes.status).toBe(202);
+
+    ai.setFailNextEval(true);
+    const evalErr = await app.request(
+      `/api/debates/${debate.id}/evaluate/advance`,
+      { method: 'POST', headers: authA },
+      TEST_ENV,
+    );
+    expect(evalErr.status).toBe(202);
+    expect(evalErr.headers.get('Retry-After')).toBeTruthy();
     expect((await repo.getDebateByIdForUser(debate.id, USER_A))?.status).toBe(
       'EVALUATING',
     );
 
-    const evalRetry = await app.request(
-      `/api/debates/${debate.id}/evaluate`,
-      { method: 'POST', headers: authA },
-      TEST_ENV,
-    );
-    expect(evalRetry.status).toBe(200);
+    let lastStatus = 0;
+    for (let step = 0; step < 7; step += 1) {
+      const adv = await app.request(
+        `/api/debates/${debate.id}/evaluate/advance`,
+        { method: 'POST', headers: authA },
+        TEST_ENV,
+      );
+      lastStatus = adv.status;
+    }
+    expect(lastStatus).toBe(200);
     expect((await repo.getDebateByIdForUser(debate.id, USER_A))?.status).toBe(
       'REFLECTION',
     );
@@ -1204,12 +1404,21 @@ describe('Hono Worker API Integration', () => {
     });
     await repo.updateDebate(debate.id, USER_A, { status: 'EVALUATING' });
 
-    // First evaluation runs normally (advances to REFLECTION and awards XP once)
-    const firstRes = await app.request(
+    // First evaluation runs normally (enqueue 202 + 7 advances -> REFLECTION and awards XP once)
+    const enqueueRes = await app.request(
       `/api/debates/${debate.id}/evaluate`,
       { method: 'POST', headers: authA },
       TEST_ENV,
     );
+    expect(enqueueRes.status).toBe(202);
+    let firstRes = enqueueRes;
+    for (let step = 0; step < 7; step += 1) {
+      firstRes = await app.request(
+        `/api/debates/${debate.id}/evaluate/advance`,
+        { method: 'POST', headers: authA },
+        TEST_ENV,
+      );
+    }
     expect(firstRes.status).toBe(200);
     const xpAfterFirst = (await repo.getThinkingProfile(USER_A))!.total_xp;
     const callsAfterFirst = ai.getEvalCalls();
@@ -1347,11 +1556,21 @@ describe('Hono Worker API Integration', () => {
         }
       }
 
-      const evalRes = await app.request(
+      let evalRes = await app.request(
         `http://127.0.0.1:8787/api/debates/${debate.id}/evaluate`,
         { method: 'POST' },
         localEnv,
       );
+      if (evalRes.status === 202) {
+        for (let step = 0; step < 7; step += 1) {
+          evalRes = await app.request(
+            `http://127.0.0.1:8787/api/debates/${debate.id}/evaluate/advance`,
+            { method: 'POST' },
+            localEnv,
+          );
+          if (evalRes.status === 200) break;
+        }
+      }
       expect(evalRes.status).toBe(200);
       return (await evalRes.json()) as {
         idempotentHit: boolean;

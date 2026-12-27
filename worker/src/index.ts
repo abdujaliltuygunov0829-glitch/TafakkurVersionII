@@ -37,6 +37,7 @@ export interface AppFactoryDependencies {
   readonly getAIProvider?: (
     env: WorkerBindings,
     execCtx?: { waitUntil(p: Promise<unknown>): void },
+    options?: { readonly maxExternalRequests?: number },
   ) => AIProvider;
   readonly authOptions?: AuthMiddlewareOptions;
 }
@@ -59,7 +60,11 @@ export function createApp(deps?: AppFactoryDependencies) {
   const getRepo = deps?.getRepo ?? defaultGetRepo;
   const getAIProvider =
     deps?.getAIProvider ??
-    ((env: WorkerBindings, execCtx?: { waitUntil(p: Promise<unknown>): void }) => {
+    ((
+      env: WorkerBindings,
+      execCtx?: { waitUntil(p: Promise<unknown>): void },
+      options?: { readonly maxExternalRequests?: number },
+    ) => {
       const repo = getRepo(env);
       const bufferedUsage: AIUsageLogRecord[] = [];
       const flush = (): void => {
@@ -75,7 +80,7 @@ export function createApp(deps?: AppFactoryDependencies) {
 
       return new FallbackAIProvider({
         env: toAIEnvConfig(env),
-        maxExternalRequests: 30,
+        maxExternalRequests: options?.maxExternalRequests ?? 30,
         onUsage: (record) => {
           bufferedUsage.push(record);
         },

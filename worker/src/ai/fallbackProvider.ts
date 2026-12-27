@@ -165,7 +165,7 @@ function parseProviderOrder(orderStr: string | undefined): AIProviderName[] {
   return unique.length > 0 ? unique : ['gemini', 'groq', 'openrouter'];
 }
 
-function selectModelForStage(
+export function selectModelForStage(
   provider: AIProviderName,
   stage: PipelineStage,
   env: AIEnvConfig,
@@ -175,7 +175,11 @@ function selectModelForStage(
       if (stage === 'debate_turn') {
         return env.GEMINI_MODEL_DEBATE ?? DEFAULT_AI_CONFIG.GEMINI_MODEL_DEBATE;
       }
-      if (stage === 'claim_extraction') {
+      if (
+        stage === 'claim_extraction' ||
+        stage === 'eval_logic' ||
+        stage === 'eval_perspective'
+      ) {
         return env.GEMINI_MODEL_FAST ?? DEFAULT_AI_CONFIG.GEMINI_MODEL_FAST;
       }
       return env.GEMINI_MODEL_JUDGE ?? DEFAULT_AI_CONFIG.GEMINI_MODEL_JUDGE;

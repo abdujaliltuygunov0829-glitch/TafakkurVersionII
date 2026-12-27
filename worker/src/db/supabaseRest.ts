@@ -14,6 +14,7 @@ import type { DebateHistorySummary } from '../engine/achievements.js';
 import type { PersistedAnnotationRecord } from '../engine/aggregator.js';
 import type {
   EvaluationCacheAdapter,
+  EvaluationJobStage,
   EvaluationPipelineBundle,
   PersistedEvaluationRow,
 } from '../pipeline/evaluationPipeline.js';
@@ -21,7 +22,9 @@ import {
   RepositoryConflictError,
   type AchievementCatalogItem,
   type AppendTurnInput,
+  type ClaimEvaluationJobResult,
   type DebateRecord,
+  type EvaluationJobRecord,
   type FinalizeEvaluationAtomicInput,
   type FinalizeEvaluationAtomicResult,
   type StoredEvaluationRecord,
@@ -552,6 +555,165 @@ export class SupabaseRestRepository implements TafakkurRepository {
           p_profile_patch_json: input.profilePatch,
           p_achievements_json: input.achievementsToInsert,
           p_advance_to_reflection: input.advanceToReflection,
+        }),
+      },
+    );
+  }
+
+  async getEvaluationJob(
+    debateId: string,
+    userId: string,
+  ): Promise<EvaluationJobRecord | null> {
+    const rows = await this.restRequest<EvaluationJobRecord[]>(
+      `evaluation_jobs?debate_id=eq.${encodeURIComponent(debateId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+    );
+    return rows[0] ?? null;
+  }
+
+  async createOrResetEvaluationJob(input: {
+    readonly debateId: string;
+    readonly userId: string;
+    readonly resetIfFailed?: boolean;
+  }): Promise<EvaluationJobRecord> {
+    const existing = await this.getEvaluationJob(input.debateId, input.userId);
+    if (existing) {
+      if (existing.status === 'failed' && input.resetIfFailed) {
+        const rows = await this.restRequest<EvaluationJobRecord[]>(
+          `evaluation_jobs?id=eq.${encodeURIComponent(existing.id)}&user_id=eq.${encodeURIComponent(input.userId)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              status: 'queued',
+              stage_attempts: {},
+              lease_token: null,
+              lease_until: null,
+              error_code: null,
+              error_message: null,
+              updated_at: new Date().toISOString(),
+            }),
+            extraHeaders: { Prefer: 'return=representation' },
+          },
+        );
+        if (!rows[0]) {
+          throw new Error('Failed to reset evaluation job.');
+        }
+        return rows[0];
+      }
+      return existing;
+    }
+
+    try {
+      const rows = await this.restRequest<EvaluationJobRecord[]>(
+        'evaluation_jobs',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            debate_id: input.debateId,
+            user_id: input.userId,
+            status: 'queued',
+            current_stage: 'claim_extraction',
+          }),
+          extraHeaders: { Prefer: 'return=representation' },
+        },
+      );
+      if (!rows[0]) {
+        throw new Error('Failed to create evaluation job.');
+      }
+      return rows[0];
+    } catch (err) {
+      if (err instanceof RepositoryConflictError) {
+        const raced = await this.getEvaluationJob(input.debateId, input.userId);
+        if (raced) return raced;
+      }
+      throw err;
+    }
+  }
+
+  async claimEvaluationJobStep(input: {
+    readonly debateId: string;
+    readonly userId: string;
+    readonly leaseToken: string;
+    readonly leaseSeconds: number;
+  }): Promise<ClaimEvaluationJobResult> {
+    return this.restRequest<ClaimEvaluationJobResult>(
+      'rpc/claim_evaluation_job_step',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_debate_id: input.debateId,
+          p_user_id: input.userId,
+          p_lease_token: input.leaseToken,
+          p_lease_seconds: input.leaseSeconds,
+        }),
+      },
+    );
+  }
+
+  async saveEvaluationJobStage(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly stage: EvaluationJobStage;
+    readonly output: unknown;
+    readonly nextStage: EvaluationJobStage | 'completed';
+    readonly completedStages: readonly EvaluationJobStage[];
+    readonly meta?: Readonly<Record<string, unknown>>;
+  }): Promise<EvaluationJobRecord> {
+    return this.restRequest<EvaluationJobRecord>(
+      'rpc/save_evaluation_job_stage',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_job_id: input.jobId,
+          p_lease_token: input.leaseToken,
+          p_stage: input.stage,
+          p_output: input.output,
+          p_next_stage: input.nextStage,
+          p_completed_stages: input.completedStages,
+          p_meta: input.meta ?? {},
+        }),
+      },
+    );
+  }
+
+  async failEvaluationJobStage(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly stage: EvaluationJobStage;
+    readonly errorCode: string;
+    readonly errorMessage: string;
+    readonly permanent: boolean;
+    readonly maxAttempts?: number;
+  }): Promise<EvaluationJobRecord> {
+    return this.restRequest<EvaluationJobRecord>(
+      'rpc/fail_evaluation_job_stage',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_job_id: input.jobId,
+          p_lease_token: input.leaseToken,
+          p_stage: input.stage,
+          p_error_code: input.errorCode,
+          p_error_message: input.errorMessage,
+          p_permanent: input.permanent,
+          p_max_attempts: input.maxAttempts ?? 3,
+        }),
+      },
+    );
+  }
+
+  async completeEvaluationJob(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly evaluationId: string;
+  }): Promise<EvaluationJobRecord> {
+    return this.restRequest<EvaluationJobRecord>(
+      'rpc/complete_evaluation_job',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_job_id: input.jobId,
+          p_lease_token: input.leaseToken,
+          p_evaluation_id: input.evaluationId,
         }),
       },
     );

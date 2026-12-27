@@ -12,16 +12,20 @@ import type {
 import type { AIUsageLogRecord } from '../ai/types.js';
 import type { DebateHistorySummary } from '../engine/achievements.js';
 import type { PersistedAnnotationRecord } from '../engine/aggregator.js';
-import type {
-  EvaluationCacheAdapter,
-  EvaluationPipelineBundle,
-  PersistedEvaluationRow,
+import {
+  EVALUATION_JOB_STAGES,
+  type EvaluationCacheAdapter,
+  type EvaluationJobStage,
+  type EvaluationPipelineBundle,
+  type PersistedEvaluationRow,
 } from '../pipeline/evaluationPipeline.js';
 import {
   RepositoryConflictError,
   type AchievementCatalogItem,
   type AppendTurnInput,
+  type ClaimEvaluationJobResult,
   type DebateRecord,
+  type EvaluationJobRecord,
   type FinalizeEvaluationAtomicInput,
   type FinalizeEvaluationAtomicResult,
   type StoredEvaluationRecord,
@@ -60,6 +64,7 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
   private readonly debates = new Map<string, DebateRecord>();
   private readonly turns = new Map<string, TurnRecord[]>();
   private readonly evaluations = new Map<string, StoredEvaluationDetail>();
+  private readonly evaluationJobs = new Map<string, EvaluationJobRecord>();
   private readonly unlockedAchievements = new Map<
     string,
     UnlockedAchievementView[]
@@ -515,6 +520,203 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
       already_existed: false,
       evaluation_id: saved.id,
     };
+  }
+
+  async getEvaluationJob(
+    debateId: string,
+    userId: string,
+  ): Promise<EvaluationJobRecord | null> {
+    const job = this.evaluationJobs.get(debateId);
+    if (!job || job.user_id !== userId) return null;
+    return job;
+  }
+
+  async createOrResetEvaluationJob(input: {
+    readonly debateId: string;
+    readonly userId: string;
+    readonly resetIfFailed?: boolean;
+  }): Promise<EvaluationJobRecord> {
+    const existing = await this.getEvaluationJob(input.debateId, input.userId);
+    const now = new Date().toISOString();
+    if (existing) {
+      if (existing.status === 'failed' && input.resetIfFailed) {
+        const reset: EvaluationJobRecord = {
+          ...existing,
+          status: 'queued',
+          stage_attempts: {},
+          lease_token: null,
+          lease_until: null,
+          error_code: null,
+          error_message: null,
+          updated_at: now,
+        };
+        this.evaluationJobs.set(input.debateId, reset);
+        return reset;
+      }
+      return existing;
+    }
+
+    const created: EvaluationJobRecord = {
+      id: crypto.randomUUID(),
+      debate_id: input.debateId,
+      user_id: input.userId,
+      status: 'queued',
+      current_stage: 'claim_extraction',
+      completed_stages: [],
+      stage_outputs: {},
+      meta: {},
+      stage_attempts: {},
+      lease_token: null,
+      lease_until: null,
+      evaluation_id: null,
+      error_code: null,
+      error_message: null,
+      created_at: now,
+      updated_at: now,
+      completed_at: null,
+    };
+    this.evaluationJobs.set(input.debateId, created);
+    return created;
+  }
+
+  async claimEvaluationJobStep(input: {
+    readonly debateId: string;
+    readonly userId: string;
+    readonly leaseToken: string;
+    readonly leaseSeconds: number;
+  }): Promise<ClaimEvaluationJobResult> {
+    const job = await this.getEvaluationJob(input.debateId, input.userId);
+    if (!job) {
+      return { claimed: false, reason: 'not_found', job: null };
+    }
+    if (job.status === 'completed') {
+      return { claimed: false, reason: 'completed', job };
+    }
+    if (job.status === 'failed') {
+      return { claimed: false, reason: 'failed', job };
+    }
+    const nowMs = Date.now();
+    if (job.lease_until && new Date(job.lease_until).getTime() > nowMs) {
+      return { claimed: false, reason: 'leased', job };
+    }
+    const leaseUntil = new Date(
+      nowMs + Math.max(input.leaseSeconds, 5) * 1000,
+    ).toISOString();
+    const claimed: EvaluationJobRecord = {
+      ...job,
+      status: 'running',
+      lease_token: input.leaseToken,
+      lease_until: leaseUntil,
+      updated_at: new Date(nowMs).toISOString(),
+    };
+    this.evaluationJobs.set(input.debateId, claimed);
+    return { claimed: true, reason: 'claimed', job: claimed };
+  }
+
+  async saveEvaluationJobStage(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly stage: EvaluationJobStage;
+    readonly output: unknown;
+    readonly nextStage: EvaluationJobStage | 'completed';
+    readonly completedStages: readonly EvaluationJobStage[];
+    readonly meta?: Readonly<Record<string, unknown>>;
+  }): Promise<EvaluationJobRecord> {
+    const job = [...this.evaluationJobs.values()].find(
+      (j) => j.id === input.jobId,
+    );
+    if (!job) throw new Error('Evaluation job not found');
+    if (job.lease_token !== input.leaseToken) {
+      throw new Error('Invalid or expired evaluation job lease token');
+    }
+    const updated: EvaluationJobRecord = {
+      ...job,
+      status: 'queued',
+      current_stage: input.nextStage,
+      completed_stages: [...input.completedStages],
+      stage_outputs: {
+        ...job.stage_outputs,
+        [input.stage]: input.output,
+      },
+      meta: {
+        ...job.meta,
+        ...(input.meta ?? {}),
+      },
+      lease_token: null,
+      lease_until: null,
+      error_code: null,
+      error_message: null,
+      updated_at: new Date().toISOString(),
+    };
+    this.evaluationJobs.set(job.debate_id, updated);
+    return updated;
+  }
+
+  async failEvaluationJobStage(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly stage: EvaluationJobStage;
+    readonly errorCode: string;
+    readonly errorMessage: string;
+    readonly permanent: boolean;
+    readonly maxAttempts?: number;
+  }): Promise<EvaluationJobRecord> {
+    const job = [...this.evaluationJobs.values()].find(
+      (j) => j.id === input.jobId,
+    );
+    if (!job) throw new Error('Evaluation job not found');
+    if (job.lease_token !== input.leaseToken) {
+      throw new Error('Invalid or expired evaluation job lease token');
+    }
+    const nextAttempts = (job.stage_attempts[input.stage] ?? 0) + 1;
+    const cap = Math.max(input.maxAttempts ?? 3, 1);
+    const isFailed = input.permanent || nextAttempts >= cap;
+    const updated: EvaluationJobRecord = {
+      ...job,
+      status: isFailed ? 'failed' : 'queued',
+      stage_attempts: {
+        ...job.stage_attempts,
+        [input.stage]: nextAttempts,
+      },
+      lease_token: null,
+      lease_until: null,
+      error_code: input.errorCode,
+      error_message: input.errorMessage.slice(0, 500),
+      updated_at: new Date().toISOString(),
+    };
+    this.evaluationJobs.set(job.debate_id, updated);
+    return updated;
+  }
+
+  async completeEvaluationJob(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly evaluationId: string;
+  }): Promise<EvaluationJobRecord> {
+    const job = [...this.evaluationJobs.values()].find(
+      (j) => j.id === input.jobId,
+    );
+    if (!job) throw new Error('Evaluation job not found');
+    if (job.lease_token !== input.leaseToken) {
+      throw new Error('Invalid or expired evaluation job lease token');
+    }
+    const now = new Date().toISOString();
+    const updated: EvaluationJobRecord = {
+      ...job,
+      status: 'completed',
+      current_stage: 'completed',
+      completed_stages: [...EVALUATION_JOB_STAGES],
+      stage_outputs: {},
+      evaluation_id: input.evaluationId,
+      lease_token: null,
+      lease_until: null,
+      error_code: null,
+      error_message: null,
+      completed_at: now,
+      updated_at: now,
+    };
+    this.evaluationJobs.set(job.debate_id, updated);
+    return updated;
   }
 
   async listCompletedHistoryForAchievements(
