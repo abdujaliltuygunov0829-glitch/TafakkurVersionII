@@ -177,10 +177,21 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
   );
   const userTurnContentById = new Map<string, string>();
   const userTurnContentByCode = new Map<string, string>();
+  const turnRoundByCode = new Map<string, DebateRound>();
+  const aiTurnRoundByCode = new Map<string, DebateRound>();
+  let firstRound1UserTurnId: string | null = null;
+  let firstRound1UserTurnCode: string | null = null;
   for (const t of input.pre_pass.indexed_turns) {
+    turnRoundByCode.set(t.turn_code, t.round);
     if (t.speaker === 'user') {
       userTurnContentById.set(t.id, t.content);
       userTurnContentByCode.set(t.turn_code, t.content);
+      if (t.round === 'ROUND_1' && firstRound1UserTurnId === null) {
+        firstRound1UserTurnId = t.id;
+        firstRound1UserTurnCode = t.turn_code;
+      }
+    } else {
+      aiTurnRoundByCode.set(t.turn_code, t.round);
     }
   }
   const hasUserTurnIndex = userTurnCodes.size > 0;
@@ -195,6 +206,10 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
   );
   const hasScopedDoubleStandardCitations =
     input.cross_side.double_standard_citations.length > 0;
+
+  let hasFabricatedEvidenceBlunder = false;
+  const FABRICATED_STAT_RE =
+    /stat(?:istic)?|fabricat|unverified|false.{0,16}(?:stat|figure|number|data|claim)|unsupported.{0,16}(?:stat|figure|percentage|claim)|sweeping/i;
 
   for (const obs of input.eval_logic.move_observations) {
     if (
@@ -220,6 +235,15 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
           doubleStandardTurnCodes.has(obs.turn_code)
         : true);
 
+    // Deterministic guard: opening ROUND_1 user turn (T1, before any opponent frame)
+    // cannot be a structural pivot (`tricky`).
+    const isOpeningRound1Turn =
+      obs.round === 'ROUND_1' &&
+      ((firstRound1UserTurnCode !== null &&
+        obs.turn_code === firstRound1UserTurnCode) ||
+        (firstRound1UserTurnId !== null &&
+          obs.turn_id === firstRound1UserTurnId));
+
     const evaluated = evaluateMoveQualification({
       fallacy_flags_count: obs.fallacy_flags.length,
       good_faith: obs.good_faith,
@@ -227,9 +251,11 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
       has_double_standard:
         obs.has_double_standard || crossSideDoubleStandardApplies,
       is_textbook_argument: obs.is_textbook_argument,
-      is_strong_synthesis: obs.is_strong_synthesis,
+      is_strong_synthesis:
+        obs.is_strong_synthesis || (isOpeningRound1Turn && obs.verified_structural_pivot),
       is_original_insight: obs.is_original_insight,
-      verified_structural_pivot: obs.verified_structural_pivot,
+      verified_structural_pivot:
+        isOpeningRound1Turn ? false : obs.verified_structural_pivot,
       has_minor_imprecision: obs.has_minor_imprecision,
       has_logical_error: obs.has_logical_error,
       has_severe_self_contradiction: obs.has_severe_self_contradiction,
@@ -238,6 +264,15 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
       round_exit_reason: roundExitReason,
       is_unsubmitted_ground: isUnsubmittedGround,
     });
+
+    if (
+      evaluated.qualification === 'blunder' &&
+      (obs.dimension_tags.includes('evidence') ||
+        FABRICATED_STAT_RE.test(obs.explanation) ||
+        obs.fallacy_flags.some((f) => FABRICATED_STAT_RE.test(f)))
+    ) {
+      hasFabricatedEvidenceBlunder = true;
+    }
 
     const isPrimary =
       !evaluated.is_omission && !primaryAssignedTurnIds.has(obs.turn_id);
@@ -270,8 +305,70 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     });
   }
 
+  // Deterministic cap: at most 1 `tricky` (!*) per debate (keep latest eligible pivot; downgrade extras to `best`)
+  const trickyIndices: number[] = [];
+  for (let i = 0; i < rawAnnotations.length; i += 1) {
+    if (rawAnnotations[i]!.qualification === 'tricky') {
+      trickyIndices.push(i);
+    }
+  }
+  if (trickyIndices.length > 1) {
+    for (let k = 0; k < trickyIndices.length - 1; k += 1) {
+      const idx = trickyIndices[k]!;
+      rawAnnotations[idx] = {
+        ...rawAnnotations[idx]!,
+        qualification: 'best',
+      };
+    }
+  }
+
+  // Deterministic cross-cap on evidence when fabricated statistics / evidence blunder occurred
+  if (hasFabricatedEvidenceBlunder) {
+    const hasOtherStrongEvidence =
+      input.eval_evidence.strong_evidence_citations.length > 0;
+    const maxEvidenceBand: SkillBand = hasOtherStrongEvidence ? 2 : 1;
+    if (bands.evidence > maxEvidenceBand) {
+      bands.evidence = maxEvidenceBand;
+    }
+  }
+
+  // Prevent mislabeling substantive debates as logic=0 ("Unaddressed") when user wrote
+  // substantial reasoning (>= 40 words) and at least one non-blunder move exists.
+  const hasNonBlunderMove = rawAnnotations.some(
+    (a) => !a.is_omission && a.qualification !== 'blunder',
+  );
+  if (
+    bands.logic === 0 &&
+    !noUserContent &&
+    input.pre_pass.total_user_words >= 40 &&
+    hasNonBlunderMove
+  ) {
+    bands.logic = 1;
+  }
+
   // Omissions from eval_pushback -> always 'miss' with is_omission = true
+  // Deterministic guard: drop cross-switch omissions blaming a user turn for an AI
+  // objection from a different round (e.g., ROUND_2 blamed for ignoring ROUND_1's T2).
   for (const omission of input.eval_pushback.omissions) {
+    const mentionedCodes = [...omission.explanation.matchAll(/\b(T\d+)\b/g)].map(
+      (m) => m[1]!,
+    );
+    const citesCrossRoundAiObjection = mentionedCodes.some((code) => {
+      const aiRound = aiTurnRoundByCode.get(code);
+      return aiRound !== undefined && aiRound !== omission.round;
+    });
+    if (citesCrossRoundAiObjection) {
+      continue;
+    }
+
+    if (
+      omission.turn_code !== null &&
+      turnRoundByCode.has(omission.turn_code) &&
+      turnRoundByCode.get(omission.turn_code) !== omission.round
+    ) {
+      continue;
+    }
+
     const roundExitReason =
       input.pre_pass.round_metrics[omission.round].exit_reason;
     const evaluated = evaluateMoveQualification({

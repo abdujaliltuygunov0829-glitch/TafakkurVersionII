@@ -93,7 +93,8 @@ export const DEFAULT_AI_CONFIG = {
   AI_PROVIDER_ORDER: 'gemini,groq,openrouter',
   EVAL_PIPELINE_MODE: 'parallel' as EvalPipelineMode,
   AI_REQUEST_TIMEOUT_MS: 25_000,
-  AI_ATTEMPT_TIMEOUT_MS: 12_000,
+  AI_ATTEMPT_TIMEOUT_MS: 8_000,
+  AI_TURN_ATTEMPT_TIMEOUT_MS: 6_000,
 } as const;
 
 export interface AICallResult<T> {

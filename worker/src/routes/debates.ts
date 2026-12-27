@@ -266,17 +266,27 @@ async function finalizeAndPersistEvaluation(params: {
 }> {
   const { repo, debate, topic, turns, userId, bundle } = params;
 
-  const thinkingProfile = await repo.getThinkingProfile(userId);
+  const [thinkingProfile, userProfile] = await Promise.all([
+    repo.getThinkingProfile(userId),
+    repo.getUserProfile(userId),
+  ]);
   const userTotalWords = turns
     .filter((t) => t.speaker === 'user')
     .reduce((sum, t) => sum + t.word_count, 0);
 
   let profilePatch: Partial<ThinkingProfileRecord> | null = null;
+  let nextRhythmWeeksToPersist: number | null = null;
   if (thinkingProfile && userTotalWords > 0) {
     const prevCount = thinkingProfile.completed_debates_count;
     const nextXp =
       thinkingProfile.total_xp + Math.max(0, bundle.clientReport.xp_awarded);
     const nextLevel = computeLevelFromXp(nextXp);
+    const weeklyGoal = Math.max(1, userProfile?.training_rhythm_target ?? 3);
+    const prevWeekly = thinkingProfile.weekly_sessions_completed;
+    const nextWeekly = prevWeekly + 1;
+    if (prevWeekly < weeklyGoal && nextWeekly >= weeklyGoal) {
+      nextRhythmWeeksToPersist = thinkingProfile.current_rhythm_weeks + 1;
+    }
 
     const qualCounts: Partial<Record<ArgumentQualification, number>> = {
       ...thinkingProfile.qualification_counts_json,
@@ -378,7 +388,8 @@ async function finalizeAndPersistEvaluation(params: {
   const candidates = evaluateAchievements({
     history: combinedHistory,
     already_unlocked: unlockedNow.map((a) => a.code),
-    current_rhythm_weeks: thinkingProfile?.current_rhythm_weeks ?? 0,
+    current_rhythm_weeks:
+      nextRhythmWeeksToPersist ?? thinkingProfile?.current_rhythm_weeks ?? 0,
   });
 
   const catalogByCode = new Map(catalog.map((item) => [item.code, item]));
@@ -438,6 +449,14 @@ async function finalizeAndPersistEvaluation(params: {
         evaluation_id: existingEval.id,
       };
     }
+  }
+
+  // Persist incremented current_rhythm_weeks when user hits their weekly goal
+  // (004_finalize_evaluation.sql does not include current_rhythm_weeks in its SQL patch).
+  if (nextRhythmWeeksToPersist !== null) {
+    await repo.updateThinkingProfile(userId, {
+      current_rhythm_weeks: nextRhythmWeeksToPersist,
+    });
   }
 
   return {

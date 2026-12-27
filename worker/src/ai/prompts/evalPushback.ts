@@ -27,6 +27,7 @@ export function buildEvalPushbackPrompt(
     USER_ONLY_CITATION_RULE,
     'TASK:',
     '- Evaluate `pushback_flags` strictly from how the USER responded to AI_OPPONENT objections.',
+    '- CROSS-SWITCH RULE (CRITICAL): THE SWITCH resets the user\'s assigned side. A ROUND_2 user turn argues the OPPOSITE side from ROUND_1 and is NEVER expected to answer or rebut a ROUND_1 AI_OPPONENT turn. Likewise, STEELMAN is a charitable synthesis phase, NEVER a rebuttal to a ROUND_1 or ROUND_2 attack. ONLY flag an omission for an ignored objection from an AI_OPPONENT turn in the SAME round.',
     '- Identify high-signal omissions (missed core mechanisms/counterarguments) in `omissions`.',
     '- For each omission, cite ONLY a USER `turn_id` + `turn_code` copied verbatim from a USER turn, or set BOTH `turn_id` and `turn_code` to `null` for a debate-level omission. NEVER attach an omission to an AI_OPPONENT turn.',
     '- `cited_turn_codes` MUST contain USER turn codes only.',

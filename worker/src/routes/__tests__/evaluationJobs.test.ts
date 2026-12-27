@@ -638,4 +638,32 @@ describe('Async Checkpointed Evaluation Jobs (v1.1)', () => {
       }),
     ).toBe('custom/or-model');
   });
+
+  it('increments current_rhythm_weeks when weekly_sessions_completed hits weekly goal and never double-increments on replay', async () => {
+    const repo = new InMemoryTafakkurRepository({ logUsageToConsole: false });
+    await repo.updateUserPreferences(LOCAL_DEV_USER_ID, { weekly_goal: 1 });
+    const ai = createStageControlledProvider();
+    const app = createApp({
+      getRepo: () => repo,
+      getAIProvider: () => ai.provider,
+      authOptions: { localJwks },
+    });
+    const token = await signToken(LOCAL_DEV_USER_ID);
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const debate = await seedEvaluatingDebate(repo);
+    await app.request(`/api/debates/${debate.id}/evaluate`, { method: 'POST', headers }, TEST_ENV);
+    for (let i = 0; i < 7; i += 1) {
+      await app.request(`/api/debates/${debate.id}/evaluate/advance`, { method: 'POST', headers }, TEST_ENV);
+    }
+
+    const tpAfter = await repo.getThinkingProfile(LOCAL_DEV_USER_ID);
+    expect(tpAfter?.weekly_sessions_completed).toBe(1);
+    expect(tpAfter?.current_rhythm_weeks).toBe(1);
+
+    // Replay must not double-increment current_rhythm_weeks
+    await app.request(`/api/debates/${debate.id}/evaluate`, { method: 'POST', headers }, TEST_ENV);
+    const tpReplay = await repo.getThinkingProfile(LOCAL_DEV_USER_ID);
+    expect(tpReplay?.current_rhythm_weeks).toBe(1);
+  });
 });

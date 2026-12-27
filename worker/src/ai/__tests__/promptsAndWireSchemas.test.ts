@@ -500,7 +500,7 @@ describe('Pass 7 Switch Role Map, STEELMAN Coach & User-Only Grounding', () => {
       },
     });
     expect(earlyMsgs[1]!.content).toContain(
-      'Early Exits (user_early_after_warning): [ROUND_1, ROUND_2] — REQUIRED: Explicitly mention',
+      'Early Exits (user_early_after_warning): [ROUND_1, ROUND_2] — Mention this early exit AT MOST ONCE in the entire response',
     );
   });
 

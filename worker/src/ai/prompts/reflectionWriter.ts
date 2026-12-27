@@ -47,7 +47,7 @@ export function buildReflectionWriterPrompt(
   ).filter((r) => input.round_exit_reasons[r] === 'user_early_after_warning');
   const earlyExitLine =
     earlyExitRounds.length > 0
-      ? `Early Exits (user_early_after_warning): [${earlyExitRounds.join(', ')}] — REQUIRED: Explicitly mention in \`headline\` or \`next_practice_focus\` that these round(s) ended early after the sufficiency warning, without fabricating critiques for unsubmitted ground.`
+      ? `Early Exits (user_early_after_warning): [${earlyExitRounds.join(', ')}] — Mention this early exit AT MOST ONCE in the entire response (prefer \`next_practice_focus\` only; NEVER repeat or copy-paste the early-exit phrase across \`headline\` and multiple summary fields, and never fabricate critiques for unsubmitted ground).`
       : 'Early Exits: NONE (all rounds completed normally — NEVER mention early or premature exits anywhere in your prose).';
 
   const systemPrompt = [

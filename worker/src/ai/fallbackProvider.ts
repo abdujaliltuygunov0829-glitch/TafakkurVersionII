@@ -287,6 +287,7 @@ export class FallbackAIProvider implements AIProvider {
   private readonly maxExternalRequests: number;
   private readonly timeoutMs: number;
   private readonly attemptTimeoutMs: number;
+  private readonly turnAttemptTimeoutMs: number;
   private externalRequestsUsed = 0;
 
   constructor(options: FallbackProviderOptions) {
@@ -307,6 +308,11 @@ export class FallbackAIProvider implements AIProvider {
       options.env.AI_REQUEST_TIMEOUT_MS,
       DEFAULT_AI_CONFIG.AI_REQUEST_TIMEOUT_MS,
     );
+    const hasExplicitAttemptTimeout =
+      (typeof options.attemptTimeoutMs === 'number' &&
+        Number.isFinite(options.attemptTimeoutMs) &&
+        options.attemptTimeoutMs > 0) ||
+      Boolean(options.env.AI_ATTEMPT_TIMEOUT_MS?.trim());
     this.attemptTimeoutMs = Math.min(
       resolveRequestTimeoutMs(
         options.attemptTimeoutMs,
@@ -315,6 +321,9 @@ export class FallbackAIProvider implements AIProvider {
       ),
       this.timeoutMs,
     );
+    this.turnAttemptTimeoutMs = hasExplicitAttemptTimeout
+      ? this.attemptTimeoutMs
+      : Math.min(DEFAULT_AI_CONFIG.AI_TURN_ATTEMPT_TIMEOUT_MS, this.timeoutMs);
   }
 
   async flushUsageLogs(): Promise<void> {
@@ -412,9 +421,13 @@ export class FallbackAIProvider implements AIProvider {
             const remainingBudget =
               this.maxExternalRequests - this.externalRequestsUsed;
             const startedAt = Date.now();
+            const stageAttemptTimeoutMs =
+              stage === 'debate_turn'
+                ? this.turnAttemptTimeoutMs
+                : this.attemptTimeoutMs;
             const providerTimeoutMs =
               hasNextProvider || hasNextModel
-                ? this.attemptTimeoutMs
+                ? stageAttemptTimeoutMs
                 : this.timeoutMs;
             const countedFetch: FetchLike = (url, init) => {
               this.externalRequestsUsed += 1;
@@ -439,7 +452,7 @@ export class FallbackAIProvider implements AIProvider {
                         thinkingLevel: defaultThinkingLevelForModel(activeModel),
                         maxOutputTokens: stage === 'debate_turn' ? 4096 : 8192,
                         timeoutMs: providerTimeoutMs,
-                        attemptTimeoutMs: this.attemptTimeoutMs,
+                        attemptTimeoutMs: stageAttemptTimeoutMs,
                       },
                       countedFetch,
                     )

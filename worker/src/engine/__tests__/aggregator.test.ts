@@ -10,6 +10,7 @@ function makeAggregatorInput(options?: {
   onAssignedSide?: boolean;
   goodFaith?: boolean;
   verifiedStructuralPivot?: boolean;
+  turn2VerifiedStructuralPivot?: boolean;
   isOriginalInsight?: boolean;
   round2ExitReason?: 'user_normal' | 'user_early_after_warning';
   round2Content?: string;
@@ -121,7 +122,7 @@ function makeAggregatorInput(options?: {
           is_textbook_argument: true,
           is_strong_synthesis: false,
           is_original_insight: false,
-          verified_structural_pivot: false,
+          verified_structural_pivot: options?.turn2VerifiedStructuralPivot ?? false,
           has_minor_imprecision: false,
           has_logical_error: false,
           has_severe_self_contradiction: false,
@@ -197,7 +198,7 @@ describe('aggregateEvaluation', () => {
   it('is strictly deterministic for identical inputs', () => {
     const input = makeAggregatorInput({
       confidence: 'high',
-      verifiedStructuralPivot: true,
+      turn2VerifiedStructuralPivot: true,
     });
     const first = aggregateEvaluation(input);
     const second = aggregateEvaluation(input);
@@ -206,7 +207,7 @@ describe('aggregateEvaluation', () => {
     expect(first.bands.clarity).toBe(4);
     expect(first.bands.evidence).toBe(3);
     expect(first.bands.steelman).toBe(4);
-    expect(first.annotations[0]!.qualification).toBe('tricky');
+    expect(first.annotations[1]!.qualification).toBe('tricky');
     expect(first.xp_awarded).toBeGreaterThan(0);
   });
 
@@ -273,15 +274,15 @@ describe('aggregateEvaluation', () => {
     const scoped = aggregateEvaluation(
       makeAggregatorInput({
         confidence: 'high',
-        verifiedStructuralPivot: true,
+        isOriginalInsight: true,
         doubleStandardDetected: true,
         doubleStandardCitations: [{ turn_id: 'turn-2', turn_code: 'T2' }],
       }),
     );
 
-    // T1 is NOT cited -> preserves tricky (!*)
+    // T1 is NOT cited -> preserves brilliant (!!)
     expect(scoped.annotations[0]!.turn_code).toBe('T1');
-    expect(scoped.annotations[0]!.qualification).toBe('tricky');
+    expect(scoped.annotations[0]!.qualification).toBe('brilliant');
     // T2 IS cited -> downgraded to inaccuracy (?!)
     expect(scoped.annotations[1]!.turn_code).toBe('T2');
     expect(scoped.annotations[1]!.qualification).toBe('inaccuracy');
@@ -290,7 +291,7 @@ describe('aggregateEvaluation', () => {
     const unscoped = aggregateEvaluation(
       makeAggregatorInput({
         confidence: 'high',
-        verifiedStructuralPivot: true,
+        isOriginalInsight: true,
         doubleStandardDetected: true,
         doubleStandardCitations: [],
       }),

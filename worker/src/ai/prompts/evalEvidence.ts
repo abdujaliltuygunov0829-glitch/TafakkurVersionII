@@ -28,6 +28,7 @@ export function buildEvalEvidencePrompt(
     'TASK:',
     '- Evaluate `evidence_flags` strictly from what the USER actually wrote.',
     '- CALIBRATION RULE: Analogies alone (e.g. comparing software to physical products) without data, named studies, concrete mechanisms, or verifiable real-world examples should satisfy at most 1–2 flags (Emerging/Solid), NEVER 3–4. Reserve 3–4 true flags for concrete, traceable factual/empirical support or clearly scoped real-world case evidence.',
+    '- FABRICATED / SWEEPING STATISTICS RULE: Inspect EVERY user turn for fabricated or unsupported statistics (e.g. "94% of studies prove...", "100% of experts agree") or sweeping absolute claims ("zero harm at all", "solves everything"). If ANY user turn contains a fabricated/unverified statistic or sweeping absolute claim, you MUST set `avoids_unsupported_sweeping_generalizations = false` and cite that turn in `unsupported_claim_citations`.',
     '- NEVER invent statistics, studies, or facts the user did not mention.',
     '- Cite ONLY USER `turn_id` and `turn_code` values copied verbatim from USER turns in `unsupported_claim_citations`, `strong_evidence_citations`, and `cited_turn_codes`.',
     '- Output strictly valid JSON matching the schema.',
