@@ -606,7 +606,15 @@ describe('Async Checkpointed Evaluation Jobs (v1.1)', () => {
     expect(lastStatus).toBe(200);
   });
 
-  it('routes eval_logic and eval_perspective to fast reliable defaults while preserving env overrides', () => {
+  it('routes debate_turn, eval_logic, and eval_perspective to fast reliable defaults while preserving env overrides', () => {
+    expect(selectModelForStage('gemini', 'debate_turn', {})).toBe(
+      'gemini-3.5-flash-lite',
+    );
+    expect(
+      selectModelForStage('gemini', 'debate_turn', {
+        GEMINI_MODEL_DEBATE: 'custom-debate-model',
+      }),
+    ).toBe('custom-debate-model');
     expect(selectModelForStage('gemini', 'eval_logic', {})).toBe(
       'gemini-3.5-flash-lite',
     );

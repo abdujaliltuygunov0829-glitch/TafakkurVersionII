@@ -122,8 +122,8 @@ describe('FallbackAIProvider', () => {
 
     expect(result.provider).toBe('groq');
     expect(result.data.readiness_flag).toBe('partial');
-    // 3 Gemini models (3.8-flash -> 3.5-flash-lite -> helium) on 429 + 1 Groq call = 4
-    expect(calledUrls.length).toBe(4);
+    // 2 Gemini models (3.5-flash-lite -> helium) on 429 + 1 Groq call = 3
+    expect(calledUrls.length).toBe(3);
     // Immediate 0ms failover because Groq was next in AI_PROVIDER_ORDER
     expect(sleepCalls).toEqual([]);
     expect(usageLogs.map((u) => `${u.provider}:${u.status}`)).toEqual([
@@ -391,6 +391,7 @@ describe('FallbackAIProvider', () => {
     const provider = new FallbackAIProvider({
       env: {
         GEMINI_API_KEY: 'AQ.GemKey',
+        GEMINI_MODEL_DEBATE: 'gemini-3.8-flash',
         GEMINI_FALLBACK_MODELS: 'gemini-3.5-flash-lite,gemini-helium',
         GROQ_API_KEY: 'gsk_test_groq',
         AI_PROVIDER_ORDER: 'gemini,groq',

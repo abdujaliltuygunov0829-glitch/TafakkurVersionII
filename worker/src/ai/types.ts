@@ -74,7 +74,7 @@ export interface AIEnvConfig {
 export const DEFAULT_AI_CONFIG = {
   GEMINI_ENDPOINT_MODE: 'ai_studio' as GeminiEndpointMode,
   GEMINI_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-  GEMINI_MODEL_DEBATE: 'gemini-3.8-flash',
+  GEMINI_MODEL_DEBATE: 'gemini-3.5-flash-lite',
   GEMINI_MODEL_JUDGE: 'gemini-3.5-flash-lite',
   GEMINI_MODEL_FAST: 'gemini-3.5-flash-lite',
   GEMINI_FALLBACK_MODELS: 'gemini-3.5-flash-lite,gemini-helium',
