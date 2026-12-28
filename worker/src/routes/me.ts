@@ -11,8 +11,13 @@ import {
 } from '../db/repository.js';
 import type { WorkerBindings } from '../env.js';
 import type { AuthContextVariables } from '../middleware/auth.js';
-import { parseBoundedJsonBody } from '../middleware/rateLimit.js';
+import {
+  createRateLimitMiddleware,
+  parseBoundedJsonBody,
+} from '../middleware/rateLimit.js';
 import { toSafeThinkingReportDTO, toTurnViewDTO } from './dto.js';
+
+export const EXPORT_MAX_DEBATES = 30;
 
 const updatePreferencesSchema = z
   .object({
@@ -41,6 +46,18 @@ export function createMeRoutes(
     Bindings: WorkerBindings;
     Variables: AuthContextVariables;
   }>();
+
+  const preferencesRateLimiter = createRateLimitMiddleware(getRepo, {
+    endpoint: 'me_preferences',
+    windowSeconds: 60,
+    maxRequests: 15,
+  });
+
+  const exportRateLimiter = createRateLimitMiddleware(getRepo, {
+    endpoint: 'me_export',
+    windowSeconds: 60,
+    maxRequests: 5,
+  });
 
   app.get('/', async (c) => {
     const userId = c.get('userId');
@@ -74,7 +91,7 @@ export function createMeRoutes(
     });
   });
 
-  app.patch('/preferences', async (c) => {
+  app.patch('/preferences', preferencesRateLimiter, async (c) => {
     const userId = c.get('userId');
     const parsedBody = await parseBoundedJsonBody(c, 16_384);
     if (!parsedBody.ok) {
@@ -133,18 +150,23 @@ export function createMeRoutes(
     }
   });
 
-  app.get('/export', async (c) => {
+  app.get('/export', exportRateLimiter, async (c) => {
     const userId = c.get('userId');
     const repo = getRepo(c.env);
 
-    const [profile, thinkingProfile, achievements, debates, evaluations] =
+    const [profile, thinkingProfile, achievements, rawDebates, evaluations] =
       await Promise.all([
         repo.getUserProfile(userId),
         repo.getThinkingProfile(userId),
         repo.listUnlockedAchievements(userId),
-        repo.listUserDebates(userId, 500, 0),
+        repo.listUserDebates(userId, EXPORT_MAX_DEBATES + 1, 0),
         repo.listActiveEvaluationsForUser(userId),
       ]);
+
+    const truncated = rawDebates.length > EXPORT_MAX_DEBATES;
+    const debates = truncated
+      ? rawDebates.slice(0, EXPORT_MAX_DEBATES)
+      : rawDebates;
 
     const evalByDebateId = new Map(
       evaluations.map((e) => [e.debate_id, toSafeThinkingReportDTO(e.report_json)]),
@@ -171,6 +193,8 @@ export function createMeRoutes(
 
     return c.json({
       exported_at: new Date().toISOString(),
+      export_limit: EXPORT_MAX_DEBATES,
+      truncated,
       profile,
       thinking_profile: thinkingProfile,
       achievements,

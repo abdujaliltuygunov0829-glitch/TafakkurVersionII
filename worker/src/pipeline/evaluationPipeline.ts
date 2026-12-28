@@ -34,6 +34,7 @@ import type {
 } from '../../../shared/types/domain.js';
 import type { SleepFn } from '../ai/fallbackProvider.js';
 import {
+  groundQuoteExcerpt,
   sanitizeClaimExtractionUserCitations,
   sanitizeCrossSideUserCitations,
   sanitizeEvalEvidenceUserCitations,
@@ -57,6 +58,7 @@ import {
 import { computeEvaluationInputHash } from '../engine/hashCache.js';
 import {
   runPrePass,
+  type IndexedTurn,
   type PrePassResult,
   type RawTurnInput,
 } from '../engine/prePass.js';
@@ -276,29 +278,15 @@ export async function runEvaluationPipeline(
   if (input.cache) {
     const cached = await input.cache.get(inputHash);
     if (cached) {
-      const restampedReport: ThinkingReportDTO = {
-        ...cached.clientReport,
-        evaluation_id: input.evaluationId,
-        debate_id: input.debateId,
-        newly_unlocked_achievements: input.newlyUnlockedAchievements ?? [],
-        created_at: createdAt,
-      };
-      const restampedRow: PersistedEvaluationRow = {
-        ...cached.evaluationRow,
-        id: input.evaluationId,
-        debate_id: input.debateId,
-        user_id: input.userId,
-        report_json: restampedReport,
-        input_hash: inputHash,
-      };
-      return {
-        ...cached,
-        evaluationRow: restampedRow,
-        clientReport: restampedReport,
+      return restampCachedEvaluationBundle(cached, {
+        evaluationId: input.evaluationId,
+        debateId: input.debateId,
+        userId: input.userId,
         inputHash,
-        servedFromCache: true,
-        stageUsage: [],
-      };
+        turns: prePass.indexed_turns,
+        newlyUnlockedAchievements: input.newlyUnlockedAchievements,
+        createdAt,
+      });
     }
   }
 
@@ -606,6 +594,21 @@ export async function prepareEvaluationContext(input: {
   };
 }
 
+function extractGroundedFallbackQuote(turnContent: string): string | null {
+  const normalized = turnContent.trim().replace(/\s+/g, ' ');
+  if (!normalized) return null;
+
+  // Prefer the first sentence when concise, otherwise clip cleanly at word boundary <= 140 chars
+  const sentenceMatch = normalized.match(/^.{12,160}?[.!?](?:\s|$)/);
+  let candidate = sentenceMatch ? sentenceMatch[0].trim() : normalized;
+  if (candidate.length > 140) {
+    const slice = candidate.slice(0, 140);
+    const lastSpace = slice.lastIndexOf(' ');
+    candidate = (lastSpace >= 40 ? slice.slice(0, lastSpace) : slice).trim();
+  }
+  return groundQuoteExcerpt(candidate, turnContent);
+}
+
 export function restampCachedEvaluationBundle(
   cached: EvaluationPipelineBundle,
   params: {
@@ -613,15 +616,91 @@ export function restampCachedEvaluationBundle(
     readonly debateId: string;
     readonly userId: string;
     readonly inputHash: string;
+    readonly turns?: readonly IndexedTurn[];
     readonly newlyUnlockedAchievements?: readonly AchievementBadgeViewDTO[];
     readonly createdAt?: string;
   },
 ): EvaluationPipelineBundle {
   const createdAt = params.createdAt ?? new Date().toISOString();
+
+  const userTurnByCode = new Map<string, IndexedTurn>();
+  const firstUserTurnByRound = new Map<DebateRound, IndexedTurn>();
+  if (params.turns) {
+    for (const t of params.turns) {
+      if (t.speaker !== 'user') continue;
+      userTurnByCode.set(t.turn_code, t);
+      if (!firstUserTurnByRound.has(t.round)) {
+        firstUserTurnByRound.set(t.round, t);
+      }
+    }
+  }
+
+  const resolveTargetTurn = (
+    turnCode: string | null,
+    round: DebateRound,
+    isOmission: boolean,
+  ): IndexedTurn | null => {
+    if (isOmission || !params.turns) return null;
+    if (turnCode && userTurnByCode.has(turnCode)) {
+      return userTurnByCode.get(turnCode)!;
+    }
+    return firstUserTurnByRound.get(round) ?? null;
+  };
+
+  const regroundQuote = (
+    existingQuote: string | null,
+    targetTurn: IndexedTurn | null,
+  ): string | null => {
+    if (!targetTurn) return existingQuote;
+    if (existingQuote) {
+      const verified = groundQuoteExcerpt(existingQuote, targetTurn.content);
+      if (verified) return verified;
+    }
+    return extractGroundedFallbackQuote(targetTurn.content);
+  };
+
+  const restampedAnnotationRows: readonly PersistedAnnotationRecord[] =
+    cached.annotationRows.map((ann) => {
+      const targetTurn = resolveTargetTurn(
+        ann.turn_code,
+        ann.round,
+        ann.is_omission,
+      );
+      if (!targetTurn) {
+        return ann;
+      }
+      return {
+        ...ann,
+        turn_id: targetTurn.id,
+        turn_code: targetTurn.turn_code,
+        quote_excerpt: regroundQuote(ann.quote_excerpt, targetTurn),
+      };
+    });
+
+  const restampedClientAnnotations = cached.clientReport.annotations.map(
+    (ann) => {
+      const targetTurn = resolveTargetTurn(
+        ann.turn_code,
+        ann.round,
+        ann.is_omission,
+      );
+      if (!targetTurn) {
+        return ann;
+      }
+      return {
+        ...ann,
+        turn_id: targetTurn.id,
+        turn_code: targetTurn.turn_code,
+        quote_excerpt: regroundQuote(ann.quote_excerpt, targetTurn),
+      };
+    },
+  );
+
   const restampedReport: ThinkingReportDTO = {
     ...cached.clientReport,
     evaluation_id: params.evaluationId,
     debate_id: params.debateId,
+    annotations: restampedClientAnnotations,
     newly_unlocked_achievements: params.newlyUnlockedAchievements ?? [],
     created_at: createdAt,
   };
@@ -636,6 +715,7 @@ export function restampCachedEvaluationBundle(
   return {
     ...cached,
     evaluationRow: restampedRow,
+    annotationRows: restampedAnnotationRows,
     clientReport: restampedReport,
     inputHash: params.inputHash,
     servedFromCache: true,

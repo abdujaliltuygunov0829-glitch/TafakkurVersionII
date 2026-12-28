@@ -484,6 +484,12 @@ export function createDebatesRoutes(
     Variables: AuthContextVariables;
   }>();
 
+  const debateCreateRateLimiter = createRateLimitMiddleware(deps.getRepo, {
+    endpoint: 'debate_create',
+    windowSeconds: 60,
+    maxRequests: 10,
+  });
+
   const turnRateLimiter = createRateLimitMiddleware(deps.getRepo, {
     endpoint: 'debate_turns',
     windowSeconds: 60,
@@ -491,7 +497,7 @@ export function createDebatesRoutes(
   });
 
   // POST /api/debates
-  app.post('/', async (c) => {
+  app.post('/', debateCreateRateLimiter, async (c) => {
     const userId = c.get('userId');
     const parsed = await parseBoundedJsonBody(c, 16_384);
     if (!parsed.ok) {
@@ -1166,6 +1172,7 @@ export function createDebatesRoutes(
         debateId: debate.id,
         userId,
         inputHash: prepared.inputHash,
+        turns: prepared.prePass.indexed_turns,
       });
       const finalized = await finalizeAndPersistEvaluation({
         repo,

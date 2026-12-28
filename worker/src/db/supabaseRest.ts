@@ -962,12 +962,19 @@ export class SupabaseRestRepository implements TafakkurRepository {
     });
   }
 
-  async cleanupExpiredData(
-    abandonedDays: number,
-  ): Promise<{ deleted_rate_limits: number; deleted_abandoned_debates: number }> {
+  async cleanupExpiredData(abandonedDays: number): Promise<{
+    deleted_rate_limits: number;
+    deleted_abandoned_debates: number;
+    deleted_evaluation_jobs?: number;
+    deleted_ai_usage_logs?: number;
+    deleted_evaluation_cache?: number;
+  }> {
     return this.restRequest<{
       deleted_rate_limits: number;
       deleted_abandoned_debates: number;
+      deleted_evaluation_jobs?: number;
+      deleted_ai_usage_logs?: number;
+      deleted_evaluation_cache?: number;
     }>('rpc/cleanup_expired_data', {
       method: 'POST',
       body: JSON.stringify({ p_abandoned_days: abandonedDays }),

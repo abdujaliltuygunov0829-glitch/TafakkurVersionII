@@ -359,9 +359,13 @@ export interface TafakkurRepository {
     readonly maxRequests: number;
   }): Promise<boolean>;
 
-  cleanupExpiredData(
-    abandonedDays: number,
-  ): Promise<{ deleted_rate_limits: number; deleted_abandoned_debates: number }>;
+  cleanupExpiredData(abandonedDays: number): Promise<{
+    deleted_rate_limits: number;
+    deleted_abandoned_debates: number;
+    deleted_evaluation_jobs?: number;
+    deleted_ai_usage_logs?: number;
+    deleted_evaluation_cache?: number;
+  }>;
 
   deleteAuthUser(userId: string): Promise<void>;
 }

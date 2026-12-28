@@ -27,7 +27,7 @@ export function applyCorsHeaders(c: CorsContextLike): void {
   c.header('Access-Control-Allow-Origin', origin);
   c.header('Vary', 'Origin');
   c.header('Access-Control-Allow-Credentials', 'true');
-  c.header('Access-Control-Expose-Headers', 'Retry-After');
+  c.header('Access-Control-Expose-Headers', 'Retry-After, X-Request-Id');
 }
 
 export function createCorsMiddleware(): MiddlewareHandler<{
@@ -49,9 +49,9 @@ export function createCorsMiddleware(): MiddlewareHandler<{
       );
       c.header(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type',
+        'Authorization, Content-Type, X-Request-Id',
       );
-      c.header('Access-Control-Expose-Headers', 'Retry-After');
+      c.header('Access-Control-Expose-Headers', 'Retry-After, X-Request-Id');
       c.header('Access-Control-Max-Age', '600');
       return c.body(null, 204);
     }

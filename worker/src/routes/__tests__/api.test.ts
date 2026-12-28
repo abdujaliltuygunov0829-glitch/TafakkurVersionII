@@ -1341,6 +1341,9 @@ describe('Hono Worker API Integration', () => {
     expect(rlRes.status).toBe(429);
     expect(rlRes.headers.get('Retry-After')).toBeTruthy();
 
+    // Restore normal rate limits before testing preferences & export
+    repo.rateLimitOverride = null;
+
     // Duplicate handle -> 409
     const dupHandle = await app.request(
       '/api/me/preferences',
@@ -1980,8 +1983,11 @@ describe('Hono Worker API Integration', () => {
       },
     );
     expect(preflight.status).toBe(204);
-    expect(preflight.headers.get('Access-Control-Expose-Headers')).toBe(
+    expect(preflight.headers.get('Access-Control-Expose-Headers')).toContain(
       'Retry-After',
+    );
+    expect(preflight.headers.get('Access-Control-Expose-Headers')).toContain(
+      'X-Request-Id',
     );
   });
 });

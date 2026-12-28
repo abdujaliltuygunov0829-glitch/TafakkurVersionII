@@ -6,6 +6,7 @@ const rpcSql = fs.readFileSync('supabase/migrations/003_worker_rpc.sql', 'utf8')
 const finalizeSql = fs.readFileSync('supabase/migrations/004_finalize_evaluation.sql', 'utf8');
 const jobsSql = fs.readFileSync('supabase/migrations/005_evaluation_jobs.sql', 'utf8');
 const ttlSql = fs.readFileSync('supabase/migrations/006_ttl_pruning.sql', 'utf8');
+const expandTopicsSql = fs.readFileSync('supabase/migrations/007_expand_topics.sql', 'utf8');
 const testSql = fs.readFileSync('supabase/tests/001_schema_rls.sql', 'utf8');
 const rpcTestSql = fs.readFileSync('supabase/tests/002_rpc_and_finalize.sql', 'utf8');
 const jobsTestSql = fs.readFileSync('supabase/tests/003_evaluation_jobs.sql', 'utf8');
@@ -131,6 +132,44 @@ console.log('006_ttl_pruning.sql =>', {
   ttlPrunesCache,
 });
 
+// 3e. Validate 007_expand_topics.sql (30 new topics, zero duplicate slugs across 002+007)
+const expandJsonMatches = [...expandTopicsSql.matchAll(/'((?:''|[^'])*)'::jsonb/g)];
+let expandBadJson = 0;
+for (const [idx, m] of expandJsonMatches.entries()) {
+  const raw = m[1].replace(/''/g, "'");
+  try {
+    JSON.parse(raw);
+  } catch (e) {
+    expandBadJson++;
+    console.error('Bad JSON in 007 #' + idx, e.message);
+  }
+}
+const expandTopicMatches = [...expandTopicsSql.matchAll(/\(\s*'([a-z0-9-]+)',\s*'(?:''|[^'])+',\s*'(technology|education|ethics|work|society|philosophy)',\s*'(easy|medium|hard)'/g)];
+const expandByCat = {};
+const expandByDiff = {};
+for (const m of expandTopicMatches) {
+  expandByCat[m[2]] = (expandByCat[m[2]] || 0) + 1;
+  expandByDiff[m[3]] = (expandByDiff[m[3]] || 0) + 1;
+}
+const allTopicSlugs = [
+  ...topicMatches.map(m => m[1]),
+  ...expandTopicMatches.map(m => m[1]),
+];
+const uniqueTopicSlugs = new Set(allTopicSlugs);
+const expandHasOnConflict = /on conflict \(slug\) do nothing;/i.test(expandTopicsSql);
+const expandHasUuidV7 = /uuidv7/i.test(expandTopicsSql.replace(/--.*/g, ''));
+
+console.log('007_expand_topics.sql =>', {
+  jsonb_blocks: expandJsonMatches.length,
+  bad_json: expandBadJson,
+  topics: expandTopicMatches.length,
+  total_unique_catalog_slugs: uniqueTopicSlugs.size,
+  by_cat: expandByCat,
+  by_diff: expandByDiff,
+  has_on_conflict: expandHasOnConflict,
+  has_uuidv7: expandHasUuidV7,
+});
+
 // 4. Verify plan(N) in pgTAP test files
 const planMatch = testSql.match(/select plan\((\d+)\);/);
 const assertions = [...testSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
@@ -189,6 +228,11 @@ if (ttlRevokes !== 1) errors.push(`Expected 1 revoke in 006_ttl_pruning.sql, got
 if (ttlGrants !== 1) errors.push(`Expected 1 service_role grant in 006_ttl_pruning.sql, got ${ttlGrants}`);
 if (ttlHasUuidV7) errors.push('Found uuidv7 in 006_ttl_pruning.sql');
 if (!ttlPrunesUsage || !ttlPrunesCache) errors.push('006_ttl_pruning.sql must prune ai_usage_logs and evaluation_cache');
+if (expandBadJson > 0) errors.push(`Found ${expandBadJson} invalid JSONB blocks in 007_expand_topics.sql`);
+if (expandTopicMatches.length !== 30) errors.push(`Expected 30 topics in 007_expand_topics.sql, got ${expandTopicMatches.length}`);
+if (uniqueTopicSlugs.size !== allTopicSlugs.length || uniqueTopicSlugs.size !== 45) errors.push(`Expected 45 unique topic slugs across 002+007, got ${uniqueTopicSlugs.size}/${allTopicSlugs.length}`);
+if (!expandHasOnConflict) errors.push('007_expand_topics.sql must use ON CONFLICT (slug) DO NOTHING');
+if (expandHasUuidV7) errors.push('Found uuidv7 in 007_expand_topics.sql');
 if (!planMatch || Number(planMatch[1]) !== assertions) errors.push(`pgTAP 001 plan mismatch: plan(${planMatch?.[1]}) vs ${assertions} assertions`);
 if (!rpcPlanMatch || Number(rpcPlanMatch[1]) !== rpcAssertions) errors.push(`pgTAP 002 plan mismatch: plan(${rpcPlanMatch?.[1]}) vs ${rpcAssertions} assertions`);
 if (!jobsPlanMatch || Number(jobsPlanMatch[1]) !== jobsAssertions) errors.push(`pgTAP 003 plan mismatch: plan(${jobsPlanMatch?.[1]}) vs ${jobsAssertions} assertions`);
