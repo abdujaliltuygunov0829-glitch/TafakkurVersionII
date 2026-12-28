@@ -374,6 +374,21 @@ export class FallbackAIProvider implements AIProvider {
 
     const attempts: { provider: AIProviderName; errorCode: string }[] = [];
     let totalRetries = 0;
+    const stageStartedAt = Date.now();
+    // Bound worst-case wall-clock duration on interactive debate turns so retries
+    // and fallbacks never stack into a 30-50s hang on Cloudflare Workers.
+    const stageWallBudgetMs =
+      stage === 'debate_turn'
+        ? Math.min(22_000, Math.max(this.timeoutMs * 2, this.timeoutMs))
+        : null;
+    const minWallFloorMs = Math.min(
+      1_500,
+      Math.max(10, Math.floor(this.turnAttemptTimeoutMs / 2)),
+    );
+    const getRemainingWallMs = (): number | null =>
+      stageWallBudgetMs === null
+        ? null
+        : stageWallBudgetMs - (Date.now() - stageStartedAt);
 
     // Allow 1 bounded stage-level cooldown retry if all providers fail purely on HTTP_429
     for (let pass = 0; pass < 2; pass += 1) {
@@ -418,6 +433,15 @@ export class FallbackAIProvider implements AIProvider {
               sawNonRateLimitFailureInPass = true;
               break;
             }
+            const remainingWallMs = getRemainingWallMs();
+            if (remainingWallMs !== null && remainingWallMs < minWallFloorMs) {
+              attempts.push({
+                provider: target.provider,
+                errorCode: 'TURN_TIME_BUDGET_EXCEEDED',
+              });
+              sawNonRateLimitFailureInPass = true;
+              break;
+            }
             const remainingBudget =
               this.maxExternalRequests - this.externalRequestsUsed;
             const startedAt = Date.now();
@@ -425,10 +449,18 @@ export class FallbackAIProvider implements AIProvider {
               stage === 'debate_turn'
                 ? this.turnAttemptTimeoutMs
                 : this.attemptTimeoutMs;
-            const providerTimeoutMs =
+            const rawProviderTimeoutMs =
               hasNextProvider || hasNextModel
                 ? stageAttemptTimeoutMs
                 : this.timeoutMs;
+            const providerTimeoutMs =
+              remainingWallMs !== null
+                ? Math.max(minWallFloorMs, Math.min(rawProviderTimeoutMs, remainingWallMs))
+                : rawProviderTimeoutMs;
+            const clampedAttemptTimeoutMs =
+              remainingWallMs !== null
+                ? Math.max(minWallFloorMs, Math.min(stageAttemptTimeoutMs, remainingWallMs))
+                : stageAttemptTimeoutMs;
             const countedFetch: FetchLike = (url, init) => {
               this.externalRequestsUsed += 1;
               return this.fetchImpl(url, init);
@@ -452,7 +484,7 @@ export class FallbackAIProvider implements AIProvider {
                         thinkingLevel: defaultThinkingLevelForModel(activeModel),
                         maxOutputTokens: stage === 'debate_turn' ? 4096 : 8192,
                         timeoutMs: providerTimeoutMs,
-                        attemptTimeoutMs: stageAttemptTimeoutMs,
+                        attemptTimeoutMs: clampedAttemptTimeoutMs,
                       },
                       countedFetch,
                     )
@@ -604,12 +636,16 @@ export class FallbackAIProvider implements AIProvider {
                 break;
               }
 
-              // Lightweight 1-shot retry if debate_turn reply omitted a closing question (gracefully accept if retry still omits '?')
+              // Lightweight 1-shot retry if debate_turn reply omitted a closing question
+              // (gracefully accept without retrying if turn wall-clock budget is tight)
+              const remainingForQuestionRetry = getRemainingWallMs();
               if (
                 stage === 'debate_turn' &&
                 !questionRetried &&
                 !correctiveAttempted &&
-                !(parsed.data as DebateTurnOutput).opponent_reply.includes('?')
+                !(parsed.data as DebateTurnOutput).opponent_reply.includes('?') &&
+                (remainingForQuestionRetry === null ||
+                  remainingForQuestionRetry >= 5_000)
               ) {
                 questionRetried = true;
                 totalRetries += 1;
@@ -791,12 +827,14 @@ export class FallbackAIProvider implements AIProvider {
       }
 
       // Bounded single stage-level cooldown retry when all providers failed purely on HTTP_429
-      // (wait Retry-After capped at 10000ms, default 6000ms) while staying under subrequest budget.
+      // (wait Retry-After capped at 10000ms, default 6000ms) while staying under subrequest & wall budgets.
+      const remainingForPass2 = getRemainingWallMs();
       if (
         pass === 0 &&
         sawRateLimitInPass &&
         !sawNonRateLimitFailureInPass &&
-        this.externalRequestsUsed < this.maxExternalRequests
+        this.externalRequestsUsed < this.maxExternalRequests &&
+        (remainingForPass2 === null || remainingForPass2 >= 6_000)
       ) {
         const cooldownMs = Math.min(
           maxRetryAfterMsInPass ?? this.stageCooldownMs,

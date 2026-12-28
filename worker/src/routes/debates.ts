@@ -515,7 +515,10 @@ export function createDebatesRoutes(
     }
 
     const repo = deps.getRepo(c.env);
-    const topic = await repo.getTopicById(validated.data.topic_id);
+    const [topic, historyCounts] = await Promise.all([
+      repo.getTopicById(validated.data.topic_id),
+      repo.getUserPositionHistoryCounts(userId),
+    ]);
     if (!topic || !topic.is_active) {
       return c.json(
         { error: { code: 'NOT_FOUND', message: 'Topic not found.' } },
@@ -523,7 +526,6 @@ export function createDebatesRoutes(
       );
     }
 
-    const historyCounts = await repo.getUserPositionHistoryCounts(userId);
     const assigned = assignRound1Position({
       method: 'balanced_history',
       historyCounts,
@@ -726,7 +728,9 @@ export function createDebatesRoutes(
     });
 
     const execCtx = tryGetExecutionCtx(c);
-    const aiProvider = deps.getAIProvider(c.env, execCtx);
+    const aiProvider = deps.getAIProvider(c.env, execCtx, {
+      maxExternalRequests: 10,
+    });
 
     let aiOutcome;
     try {
@@ -767,21 +771,36 @@ export function createDebatesRoutes(
     const aiPosition =
       userPosition === 'POSITION_A' ? 'POSITION_B' : 'POSITION_A';
 
-    const savedAiTurn = await repo.appendDebateTurn({
-      debateId: debate.id,
-      userId,
-      round,
-      speaker: 'ai',
-      position: aiPosition,
-      content: aiOutcome.reply,
-      wordCount: countWords(aiOutcome.reply),
-      readinessFlag: aiOutcome.readiness_flag,
-      challengeType: aiOutcome.probe_focus,
-      missedPoint: aiOutcome.missed_point,
-      provider: aiOutcome.usage.provider,
-      modelUsed: aiOutcome.usage.model,
-      promptVersion: aiOutcome.usage.promptVersion,
-    });
+    let savedAiTurn;
+    try {
+      savedAiTurn = await repo.appendDebateTurn({
+        debateId: debate.id,
+        userId,
+        round,
+        speaker: 'ai',
+        position: aiPosition,
+        content: aiOutcome.reply,
+        wordCount: countWords(aiOutcome.reply),
+        readinessFlag: aiOutcome.readiness_flag,
+        challengeType: aiOutcome.probe_focus,
+        missedPoint: aiOutcome.missed_point,
+        provider: aiOutcome.usage.provider,
+        modelUsed: aiOutcome.usage.model,
+        promptVersion: aiOutcome.usage.promptVersion,
+      });
+    } catch {
+      return c.json(
+        {
+          error: {
+            code: 'TURN_PERSIST_FAILED',
+            message:
+              'Your argument was saved safely, but storing the coach reply failed temporarily. Please refresh or continue.',
+          },
+          savedUserTurn: toTurnViewDTO(savedUserTurn),
+        },
+        503,
+      );
+    }
 
     const allTurns = [...existingTurns, savedUserTurn, savedAiTurn];
     const userTurnsInRound = getUserTurnCountForRound(allTurns, round);
@@ -1554,7 +1573,10 @@ export function createDebatesRoutes(
     const debateId = c.req.param('id');
     const repo = deps.getRepo(c.env);
 
-    const debate = await repo.getDebateByIdForUser(debateId, userId);
+    const [debate, activeEval] = await Promise.all([
+      repo.getDebateByIdForUser(debateId, userId),
+      repo.getActiveEvaluation(debateId, userId),
+    ]);
     if (!debate) {
       return c.json(
         { error: { code: 'NOT_FOUND', message: 'Debate not found.' } },
@@ -1574,7 +1596,6 @@ export function createDebatesRoutes(
       );
     }
 
-    const activeEval = await repo.getActiveEvaluation(debate.id, userId);
     if (!activeEval) {
       return c.json(
         { error: { code: 'NOT_FOUND', message: 'Report not found.' } },

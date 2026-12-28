@@ -22,7 +22,11 @@ const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 function getCachedRemoteJwks(jwksUrl: string): ReturnType<typeof createRemoteJWKSet> {
   let jwks = jwksCache.get(jwksUrl);
   if (!jwks) {
-    jwks = createRemoteJWKSet(new URL(jwksUrl));
+    jwks = createRemoteJWKSet(new URL(jwksUrl), {
+      cacheMaxAge: 600_000,
+      cooldownDuration: 30_000,
+      timeoutDuration: 5_000,
+    });
     jwksCache.set(jwksUrl, jwks);
   }
   return jwks;

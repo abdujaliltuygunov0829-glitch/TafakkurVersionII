@@ -19,6 +19,11 @@ import type {
   PersistedEvaluationRow,
 } from '../pipeline/evaluationPipeline.js';
 import {
+  achievementCatalogIsolateCache,
+  activeTopicsIsolateCache,
+  ISOLATE_CACHE_TTLS,
+} from './isolateCache.js';
+import {
   RepositoryConflictError,
   type AchievementCatalogItem,
   type AppendTurnInput,
@@ -92,11 +97,13 @@ export class SupabaseRestRepository implements TafakkurRepository {
   private readonly baseUrl: string;
   private readonly serviceRoleKey: string;
   private readonly fetchImpl: FetchLike;
+  private readonly useIsolateCache: boolean;
 
   constructor(config: SupabaseRestConfig) {
     this.baseUrl = normalizeSupabaseUrl(config.supabaseUrl);
     this.serviceRoleKey = config.serviceRoleKey;
     const providedFetch = config.fetchImpl;
+    this.useIsolateCache = !providedFetch;
     this.fetchImpl = (input, init) =>
       providedFetch && providedFetch !== globalThis.fetch
         ? providedFetch(input, init)
@@ -227,9 +234,25 @@ export class SupabaseRestRepository implements TafakkurRepository {
   }
 
   async listAchievementCatalog(): Promise<readonly AchievementCatalogItem[]> {
-    return this.restRequest<AchievementCatalogItem[]>(
+    const cacheKey = `ach:${this.baseUrl}`;
+    if (this.useIsolateCache) {
+      const cached = achievementCatalogIsolateCache.get(cacheKey) as
+        | readonly AchievementCatalogItem[]
+        | undefined;
+      if (cached) return cached;
+    }
+
+    const rows = await this.restRequest<AchievementCatalogItem[]>(
       'achievements?is_active=eq.true&select=id,code,name,rarity,public_description',
     );
+    if (this.useIsolateCache) {
+      achievementCatalogIsolateCache.set(
+        cacheKey,
+        rows,
+        ISOLATE_CACHE_TTLS.ACHIEVEMENT_CATALOG_MS,
+      );
+    }
+    return rows;
   }
 
   async insertUserAchievements(
@@ -261,12 +284,39 @@ export class SupabaseRestRepository implements TafakkurRepository {
   }
 
   async listActiveTopics(): Promise<readonly TopicRecord[]> {
-    return this.restRequest<TopicRecord[]>(
+    const cacheKey = `topics:${this.baseUrl}`;
+    if (this.useIsolateCache) {
+      const cached = activeTopicsIsolateCache.get(cacheKey) as
+        | readonly TopicRecord[]
+        | undefined;
+      if (cached) return cached;
+    }
+
+    const rows = await this.restRequest<TopicRecord[]>(
       'topics?is_active=eq.true&order=slug.asc',
     );
+    if (this.useIsolateCache) {
+      activeTopicsIsolateCache.set(
+        cacheKey,
+        rows,
+        ISOLATE_CACHE_TTLS.ACTIVE_TOPICS_MS,
+      );
+    }
+    return rows;
   }
 
   async getTopicById(topicId: string): Promise<TopicRecord | null> {
+    if (this.useIsolateCache) {
+      const cacheKey = `topics:${this.baseUrl}`;
+      const cachedList = activeTopicsIsolateCache.get(cacheKey) as
+        | readonly TopicRecord[]
+        | undefined;
+      if (cachedList) {
+        const hit = cachedList.find((t) => t.id === topicId);
+        if (hit) return hit;
+      }
+    }
+
     const rows = await this.restRequest<TopicRecord[]>(
       `topics?id=eq.${encodeURIComponent(topicId)}&limit=1`,
     );

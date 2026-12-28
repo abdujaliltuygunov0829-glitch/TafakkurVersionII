@@ -27,7 +27,7 @@ import {
   type AuthContextVariables,
   type AuthMiddlewareOptions,
 } from './middleware/auth.js';
-import { createCorsMiddleware } from './middleware/cors.js';
+import { applyCorsHeaders, createCorsMiddleware } from './middleware/cors.js';
 import { createDebatesRoutes } from './routes/debates.js';
 import { createMeRoutes } from './routes/me.js';
 import { createTopicsRoutes } from './routes/topics.js';
@@ -164,8 +164,9 @@ export function createApp(deps?: AppFactoryDependencies) {
     createDebatesRoutes({ getRepo, getAIProvider }),
   );
 
-  // Safe 404 handler
+  // Safe 404 handler (always attach CORS headers for allowed origins)
   app.notFound((c) => {
+    applyCorsHeaders(c);
     return c.json(
       { error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } },
       404,
@@ -173,7 +174,9 @@ export function createApp(deps?: AppFactoryDependencies) {
   });
 
   // Global safe error handler — NEVER leaks stack traces, secrets, or raw prompts to clients
+  // Always attaches CORS headers so browsers read the structured 500 JSON instead of `Failed to fetch`.
   app.onError((err, c) => {
+    applyCorsHeaders(c);
     const errorName = err instanceof Error ? err.name : 'UnknownError';
     const rawMessage = err instanceof Error ? err.message : String(err);
     const errorMessage = rawMessage
