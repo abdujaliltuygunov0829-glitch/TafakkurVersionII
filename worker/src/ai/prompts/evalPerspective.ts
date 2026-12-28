@@ -26,7 +26,7 @@ export function buildEvalPerspectivePrompt(
     SWITCH_MANDATE_RULE,
     USER_ONLY_CITATION_RULE,
     'TASK:',
-    '- Evaluate `steelman_flags` strictly from the USER\'s STEELMAN round (where the user MUST charitably build the strongest version of the switched position opposing their Round 1 side).',
+    '- Evaluate `steelman_flags` strictly from the USER\'s STEELMAN round (where the user MUST charitably build the strongest version of the switched position opposing their Round 1 side on the assigned `Topic`). If the user\'s STEELMAN turn argues an unrelated topic instead of the opposing stance on the assigned proposition, set ALL `steelman_flags` to `false`.',
     '- Distinguish genuine, distortion-free strengthening of that opposing case from strawmen or backhanded dismissals.',
     '- Cite ONLY USER `turn_id` and `turn_code` values copied verbatim from USER turns in `steelman_citations` and `cited_turn_codes`.',
     '- Output strictly valid JSON matching the schema.',

@@ -465,6 +465,7 @@ export class FallbackAIProvider implements AIProvider {
               this.externalRequestsUsed += 1;
               return this.fetchImpl(url, init);
             };
+            let currentAttemptModel = activeModel;
             try {
               const allowedGeminiFallbacks =
                 target.geminiFallbackModels?.slice(
@@ -485,6 +486,22 @@ export class FallbackAIProvider implements AIProvider {
                         maxOutputTokens: stage === 'debate_turn' ? 4096 : 8192,
                         timeoutMs: providerTimeoutMs,
                         attemptTimeoutMs: clampedAttemptTimeoutMs,
+                        onAttemptStart: (m) => {
+                          currentAttemptModel = m;
+                        },
+                        onAttemptFailure: async (ev) => {
+                          await this.emitUsage(
+                            stage,
+                            target,
+                            ev.status,
+                            ev.latencyMs,
+                            null,
+                            null,
+                            ev.errorCode,
+                            context,
+                            ev.model,
+                          );
+                        },
                       },
                       countedFetch,
                     )
@@ -700,7 +717,7 @@ export class FallbackAIProvider implements AIProvider {
                     null,
                     `HTTP_${err.statusCode ?? 'AUTH'}`,
                     context,
-                    activeModel,
+                    currentAttemptModel,
                   );
                   attempts.push({
                     provider: target.provider,
@@ -727,7 +744,7 @@ export class FallbackAIProvider implements AIProvider {
                     null,
                     'HTTP_429',
                     context,
-                    activeModel,
+                    currentAttemptModel,
                   );
                   if (hasNextModel) {
                     moveToNextModel = true;
@@ -765,7 +782,7 @@ export class FallbackAIProvider implements AIProvider {
                     null,
                     'FINISH_REASON_LENGTH',
                     context,
-                    activeModel,
+                    currentAttemptModel,
                   );
                   continue;
                 }
@@ -780,7 +797,7 @@ export class FallbackAIProvider implements AIProvider {
                   null,
                   err.kind,
                   context,
-                  activeModel,
+                  currentAttemptModel,
                 );
                 if (
                   hasNextModel &&
@@ -809,7 +826,7 @@ export class FallbackAIProvider implements AIProvider {
                 null,
                 'UNKNOWN_ERROR',
                 context,
-                activeModel,
+                currentAttemptModel,
               );
               attempts.push({
                 provider: target.provider,

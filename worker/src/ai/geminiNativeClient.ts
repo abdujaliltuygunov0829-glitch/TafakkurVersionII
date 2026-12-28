@@ -21,6 +21,13 @@ import {
 } from './types.js';
 import type { WireJsonSchema } from './wireSchemas.js';
 
+export interface GeminiAttemptFailureEvent {
+  readonly model: string;
+  readonly status: 'error' | 'rate_limited';
+  readonly latencyMs: number;
+  readonly errorCode: string;
+}
+
 export interface GeminiNativeRequest {
   readonly apiKey: string;
   readonly model: string;
@@ -34,6 +41,12 @@ export interface GeminiNativeRequest {
   readonly timeoutMs?: number;
   /** Shorter hedged timeout used when another fallback model/provider is still queued. */
   readonly attemptTimeoutMs?: number;
+  /** Optional metadata-only telemetry hook for failed internal fallback attempts. */
+  readonly onAttemptFailure?: (
+    event: GeminiAttemptFailureEvent,
+  ) => void | Promise<void>;
+  /** Optional callback invoked right before each candidate model request starts. */
+  readonly onAttemptStart?: (model: string) => void;
 }
 
 interface GeminiContentPart {
@@ -430,6 +443,8 @@ export async function callGeminiNative(
     const effectiveTimeoutMs = hasMoreGeminiModels
       ? hedgedTimeoutMs
       : fullTimeoutMs;
+    const attemptStartedAt = Date.now();
+    req.onAttemptStart?.(model);
     try {
       return await executeGeminiWithSchemaFallback(
         { ...req, model, timeoutMs: effectiveTimeoutMs },
@@ -444,6 +459,28 @@ export async function callGeminiNative(
           (err.kind === 'SERVER_ERROR' && err.statusCode === 503));
       if (!isRetryableIntraGemini || i === candidates.length - 1) {
         throw err;
+      }
+      // Surface failed intra-Gemini attempt (metadata only; never blocks or throws)
+      if (req.onAttemptFailure) {
+        const latencyMs = Math.max(0, Date.now() - attemptStartedAt);
+        const status: 'error' | 'rate_limited' =
+          err.kind === 'RATE_LIMITED' ? 'rate_limited' : 'error';
+        const errorCode =
+          err.kind === 'RATE_LIMITED'
+            ? 'HTTP_429'
+            : err.kind === 'SERVER_ERROR'
+              ? `HTTP_${err.statusCode ?? 503}`
+              : err.kind;
+        try {
+          await req.onAttemptFailure({
+            model,
+            status,
+            latencyMs,
+            errorCode,
+          });
+        } catch {
+          // Telemetry must never interrupt failover
+        }
       }
     }
   }

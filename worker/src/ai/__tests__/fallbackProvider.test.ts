@@ -128,6 +128,7 @@ describe('FallbackAIProvider', () => {
     expect(sleepCalls).toEqual([]);
     expect(usageLogs.map((u) => `${u.provider}:${u.status}`)).toEqual([
       'gemini:rate_limited',
+      'gemini:rate_limited',
       'groq:retry',
     ]);
 
@@ -366,7 +367,8 @@ describe('FallbackAIProvider', () => {
 
     await provider.generateDebateTurn(sampleDebateTurnInput);
 
-    expect(usageLogs.length).toBe(2);
+    // 2 failed Gemini models (primary + intra-Gemini fallback) + 1 Groq retry = 3
+    expect(usageLogs.length).toBe(3);
     const serialized = JSON.stringify(usageLogs);
     expect(serialized).not.toContain('SECRET_USER_TRANSCRIPT_PHRASE_XYZ');
     expect(serialized).not.toContain('SUPER_SECRET_GEMINI_TOKEN_123');

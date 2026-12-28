@@ -408,6 +408,7 @@ export function createDevMockApiClient(): TafakkurApiClient {
         debates: [...debates.values()].map((d) => ({
           id: d.id,
           topic_id: d.topic.id,
+          topic_title: d.topic.question,
           assigned_round1_position: d.assigned_round1_position,
           status: d.status,
           completed_at: d.completed_at,

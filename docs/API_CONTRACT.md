@@ -161,7 +161,7 @@ ABANDONED ──(POST /resume)──> previous `abandoned_from_status`
 - **201:** `{ "debate": PublicDebateViewDTO }` (created in `INTRO`; opposing label redacted to `null`).
 
 #### `GET /api/debates?limit=20&offset=0`
-- **200:** `{ "debates": DebateSummaryItem[] }` (newest first; `limit` clamped `1..50`).
+- **200:** `{ "debates": DebateSummaryItem[] }` (newest first; `limit` clamped `1..50`; includes additive `topic_title: string | null` resolved via cached active topics with zero leaked server-only topic fields).
 
 #### `GET /api/debates/:id`
 - **200:** `{ "debate": PublicDebateViewDTO }` (includes ordered `turns[]`; opposing label redacted pre-`SWITCH`).
@@ -268,8 +268,8 @@ while (res.status === 202) {
 - **200:** `{ "report": ThinkingReportDTO }`
 
 #### `POST /api/debates/:id/complete`
-- Advances `REFLECTION -> COMPLETE` (terminal; subsequent `/turns` mutations return `409 INVALID_DEBATE_STATUS`).
-- **200:** `{ "status": "COMPLETE", "completed_at": "ISO-8601" }`
+- Advances `REFLECTION -> COMPLETE` (terminal; subsequent `/turns` mutations return `409 INVALID_DEBATE_STATUS`). Strictly idempotent when called again on an already-`COMPLETE` debate.
+- **200:** `{ "status": "COMPLETE", "completed_at": "ISO-8601", "idempotent_hit"?: true }`
 
 ---
 

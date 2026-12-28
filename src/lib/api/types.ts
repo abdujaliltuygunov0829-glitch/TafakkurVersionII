@@ -53,6 +53,7 @@ export interface ClientDebateView {
 export interface DebateSummaryItem {
   readonly id: string;
   readonly topic_id: string;
+  readonly topic_title?: string | null;
   readonly assigned_round1_position: DebatePosition;
   readonly status: DebateStatus;
   readonly completed_at: string | null;

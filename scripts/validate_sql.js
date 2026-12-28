@@ -5,6 +5,7 @@ const seedSql = fs.readFileSync('supabase/migrations/002_seed.sql', 'utf8');
 const rpcSql = fs.readFileSync('supabase/migrations/003_worker_rpc.sql', 'utf8');
 const finalizeSql = fs.readFileSync('supabase/migrations/004_finalize_evaluation.sql', 'utf8');
 const jobsSql = fs.readFileSync('supabase/migrations/005_evaluation_jobs.sql', 'utf8');
+const ttlSql = fs.readFileSync('supabase/migrations/006_ttl_pruning.sql', 'utf8');
 const testSql = fs.readFileSync('supabase/tests/001_schema_rls.sql', 'utf8');
 const rpcTestSql = fs.readFileSync('supabase/tests/002_rpc_and_finalize.sql', 'utf8');
 const jobsTestSql = fs.readFileSync('supabase/tests/003_evaluation_jobs.sql', 'utf8');
@@ -109,6 +110,27 @@ console.log('005_evaluation_jobs.sql =>', {
   jobsHasUuidV7,
 });
 
+// 3d. Validate 006_ttl_pruning.sql security invariants
+const ttlFuncs = [...ttlSql.matchAll(/create or replace function public\.(\w+)\(/g)].map(m => m[1]);
+const ttlSearchPaths = [...ttlSql.matchAll(/set search_path = ''/g)].length;
+const ttlSecDef = [...ttlSql.replace(/--.*/g, '').matchAll(/security definer/gi)].length;
+const ttlRevokes = [...ttlSql.matchAll(/revoke all on function public\.[\s\S]*?from public, anon, authenticated;/g)].length;
+const ttlGrants = [...ttlSql.matchAll(/grant execute on function public\.[\s\S]*?to service_role;/g)].length;
+const ttlHasUuidV7 = /uuidv7/i.test(ttlSql.replace(/--.*/g, ''));
+const ttlPrunesUsage = /delete from public\.ai_usage_logs/i.test(ttlSql);
+const ttlPrunesCache = /delete from public\.evaluation_cache/i.test(ttlSql);
+
+console.log('006_ttl_pruning.sql =>', {
+  ttlFuncs,
+  ttlSearchPaths,
+  ttlSecDef,
+  ttlRevokes,
+  ttlGrants,
+  ttlHasUuidV7,
+  ttlPrunesUsage,
+  ttlPrunesCache,
+});
+
 // 4. Verify plan(N) in pgTAP test files
 const planMatch = testSql.match(/select plan\((\d+)\);/);
 const assertions = [...testSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
@@ -160,6 +182,13 @@ if (jobsSecDef !== 5) errors.push(`Expected 5 security definer in 005_evaluation
 if (jobsRevokes !== 5) errors.push(`Expected 5 revokes in 005_evaluation_jobs.sql, got ${jobsRevokes}`);
 if (jobsGrants !== 5) errors.push(`Expected 5 service_role grants in 005_evaluation_jobs.sql, got ${jobsGrants}`);
 if (jobsHasUuidV7) errors.push('Found uuidv7 in 005_evaluation_jobs.sql');
+if (ttlFuncs.length !== 1 || ttlFuncs[0] !== 'cleanup_expired_data') errors.push(`Expected cleanup_expired_data in 006_ttl_pruning.sql, got ${ttlFuncs.join(',')}`);
+if (ttlSearchPaths !== 1) errors.push(`Expected 1 search_path='' in 006_ttl_pruning.sql, got ${ttlSearchPaths}`);
+if (ttlSecDef !== 1) errors.push(`Expected 1 security definer in 006_ttl_pruning.sql, got ${ttlSecDef}`);
+if (ttlRevokes !== 1) errors.push(`Expected 1 revoke in 006_ttl_pruning.sql, got ${ttlRevokes}`);
+if (ttlGrants !== 1) errors.push(`Expected 1 service_role grant in 006_ttl_pruning.sql, got ${ttlGrants}`);
+if (ttlHasUuidV7) errors.push('Found uuidv7 in 006_ttl_pruning.sql');
+if (!ttlPrunesUsage || !ttlPrunesCache) errors.push('006_ttl_pruning.sql must prune ai_usage_logs and evaluation_cache');
 if (!planMatch || Number(planMatch[1]) !== assertions) errors.push(`pgTAP 001 plan mismatch: plan(${planMatch?.[1]}) vs ${assertions} assertions`);
 if (!rpcPlanMatch || Number(rpcPlanMatch[1]) !== rpcAssertions) errors.push(`pgTAP 002 plan mismatch: plan(${rpcPlanMatch?.[1]}) vs ${rpcAssertions} assertions`);
 if (!jobsPlanMatch || Number(jobsPlanMatch[1]) !== jobsAssertions) errors.push(`pgTAP 003 plan mismatch: plan(${jobsPlanMatch?.[1]}) vs ${jobsAssertions} assertions`);

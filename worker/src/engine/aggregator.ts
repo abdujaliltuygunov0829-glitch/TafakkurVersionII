@@ -210,6 +210,17 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
   let hasFabricatedEvidenceBlunder = false;
   const FABRICATED_STAT_RE =
     /stat(?:istic)?|fabricat|unverified|false.{0,16}(?:stat|figure|number|data|claim)|unsupported.{0,16}(?:stat|figure|percentage|claim)|sweeping/i;
+  const OFF_TOPIC_EXPLANATION_RE =
+    /off[- ]?topic|off[- ]?side|unrelated|different topic|wrong (?:topic|side)|rather than the (?:assigned|core|[^.]{0,30}debate)/i;
+  const POSITIVE_QUALIFICATIONS = new Set([
+    'brilliant',
+    'tricky',
+    'best',
+    'good',
+    'textbook',
+  ]);
+  const hasSubstantiveSteelmanTurn =
+    input.pre_pass.round_metrics.STEELMAN.user_word_count >= 15;
 
   for (const obs of input.eval_logic.move_observations) {
     if (
@@ -265,8 +276,24 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
       is_unsubmitted_ground: isUnsubmittedGround,
     });
 
+    let finalQualification = evaluated.qualification;
+    // Deterministic STEELMAN off-topic / unaddressed guard:
+    // If eval_perspective gave 0/4 across all steelman_flags on a substantive STEELMAN turn,
+    // never award positive move credit (`best`/`tricky`/`brilliant`/`good`/`textbook`).
     if (
-      evaluated.qualification === 'blunder' &&
+      obs.round === 'STEELMAN' &&
+      bands.steelman === 0 &&
+      hasSubstantiveSteelmanTurn &&
+      POSITIVE_QUALIFICATIONS.has(finalQualification)
+    ) {
+      finalQualification =
+        !obs.on_assigned_side || OFF_TOPIC_EXPLANATION_RE.test(obs.explanation)
+          ? 'blunder'
+          : 'inaccuracy';
+    }
+
+    if (
+      finalQualification === 'blunder' &&
       (obs.dimension_tags.includes('evidence') ||
         FABRICATED_STAT_RE.test(obs.explanation) ||
         obs.fallacy_flags.some((f) => FABRICATED_STAT_RE.test(f)))
@@ -293,7 +320,7 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
       turn_id: evaluated.is_omission ? null : obs.turn_id,
       turn_code: evaluated.is_omission ? null : obs.turn_code,
       round: obs.round,
-      qualification: evaluated.qualification,
+      qualification: finalQualification,
       confidence: overall_confidence,
       is_primary: isPrimary,
       is_omission: evaluated.is_omission,

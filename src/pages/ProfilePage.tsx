@@ -399,7 +399,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onAccountDeleted }) =>
                   >
                     <div>
                       <div className="font-mono-code text-xs text-white">
-                        {d.id.slice(0, 14)}…
+                        {d.topic_title ?? d.topic_id.slice(0, 8)}
                       </div>
                       <div className="mt-0.5 text-xs text-[#9589bd]">
                         Status: {d.status}
@@ -432,7 +432,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onAccountDeleted }) =>
                   >
                     <div>
                       <div className="font-mono-code text-xs text-white">
-                        Session {d.id.slice(0, 14)}
+                        {d.topic_title ?? d.topic_id.slice(0, 8)}
                       </div>
                       <div className="mt-0.5 text-xs text-[#9589bd]">
                         {new Date(d.created_at).toLocaleDateString()} ·{' '}

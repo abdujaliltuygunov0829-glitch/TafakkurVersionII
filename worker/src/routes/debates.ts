@@ -554,11 +554,37 @@ export function createDebatesRoutes(
       : 0;
 
     const repo = deps.getRepo(c.env);
-    const debates = await repo.listUserDebates(userId, limit, offset);
+    const [debates, activeTopics] = await Promise.all([
+      repo.listUserDebates(userId, limit, offset),
+      repo.listActiveTopics(),
+    ]);
+
+    const titleByTopicId = new Map<string, string>(
+      activeTopics.map((t) => [t.id, t.title]),
+    );
+    const missingTopicIds = [
+      ...new Set(
+        debates
+          .map((d) => d.topic_id)
+          .filter((topicId) => !titleByTopicId.has(topicId)),
+      ),
+    ];
+    if (missingTopicIds.length > 0) {
+      const resolved = await Promise.all(
+        missingTopicIds.map((topicId) => repo.getTopicById(topicId)),
+      );
+      for (const topic of resolved) {
+        if (topic) {
+          titleByTopicId.set(topic.id, topic.title);
+        }
+      }
+    }
+
     return c.json({
       debates: debates.map((d) => ({
         id: d.id,
         topic_id: d.topic_id,
+        topic_title: titleByTopicId.get(d.topic_id) ?? null,
         assigned_round1_position: d.assigned_round1_position,
         status: d.status,
         completed_at: d.completed_at,
@@ -1606,7 +1632,7 @@ export function createDebatesRoutes(
     return c.json({ report: toSafeThinkingReportDTO(activeEval.report_json) });
   });
 
-  // POST /api/debates/:id/complete (REFLECTION -> COMPLETE)
+  // POST /api/debates/:id/complete (REFLECTION -> COMPLETE; strictly idempotent on COMPLETE)
   app.post('/:id/complete', async (c) => {
     const userId = c.get('userId');
     const debateId = c.req.param('id');
@@ -1618,6 +1644,14 @@ export function createDebatesRoutes(
         { error: { code: 'NOT_FOUND', message: 'Debate not found.' } },
         404,
       );
+    }
+
+    if (debate.status === 'COMPLETE') {
+      return c.json({
+        status: debate.status,
+        completed_at: debate.completed_at,
+        idempotent_hit: true,
+      });
     }
 
     try {
