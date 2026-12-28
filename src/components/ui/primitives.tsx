@@ -22,13 +22,13 @@ export const Button: React.FC<ButtonProps> = ({
 }) => {
   const variantClasses: Record<NonNullable<ButtonProps['variant']>, string> = {
     primary:
-      'bg-[#f3efe6] text-[#07090e] hover:bg-white shadow-[0_0_24px_rgba(243,239,230,0.16)] disabled:bg-[#f3efe6]/30 disabled:text-[#07090e]/60',
+      'bg-white text-[#1d0857] hover:bg-[#f4f1fc] shadow-[0_0_26px_rgba(168,85,247,0.32)] disabled:bg-white/30 disabled:text-[#1d0857]/60',
     secondary:
-      'bg-white/[0.06] text-[#f3efe6] border border-white/12 hover:bg-white/[0.11] hover:border-white/20 disabled:opacity-40',
+      'bg-[#261062]/70 text-[#f4f1fc] border border-[#c4b5fd]/22 hover:bg-[#2f1675]/80 hover:border-[#c4b5fd]/38 disabled:opacity-40',
     ghost:
-      'bg-transparent text-[#c6c0b4] hover:text-[#f3efe6] hover:bg-white/[0.06] disabled:opacity-40',
+      'bg-transparent text-[#cdc5e8] hover:text-white hover:bg-white/[0.08] disabled:opacity-40',
     danger:
-      'bg-red-500/15 text-red-200 border border-red-400/30 hover:bg-red-500/25 disabled:opacity-40',
+      'bg-[#ef233c]/20 text-rose-100 border border-[#fb7185]/40 hover:bg-[#ef233c]/32 disabled:opacity-40',
   };
 
   const sizeClasses: Record<NonNullable<ButtonProps['size']>, string> = {
@@ -40,7 +40,7 @@ export const Button: React.FC<ButtonProps> = ({
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#07090e] disabled:cursor-not-allowed',
+        'inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a855f7] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1d0857] disabled:cursor-not-allowed',
         variantClasses[variant],
         sizeClasses[size],
         className,
@@ -78,7 +78,16 @@ export const Card: React.FC<CardProps> = ({
 // -----------------------------------------------------------------------------
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
-  tone?: 'default' | 'gold' | 'emerald' | 'violet' | 'amber' | 'rose';
+  tone?:
+    | 'default'
+    | 'for'
+    | 'against'
+    | 'steelman'
+    | 'gold'
+    | 'emerald'
+    | 'violet'
+    | 'amber'
+    | 'rose';
 }
 
 export const Badge: React.FC<BadgeProps> = ({
@@ -87,12 +96,15 @@ export const Badge: React.FC<BadgeProps> = ({
   ...props
 }) => {
   const tones: Record<NonNullable<BadgeProps['tone']>, string> = {
-    default: 'bg-white/[0.06] text-[#c6c0b4] border-white/10',
-    gold: 'bg-amber-400/12 text-amber-200 border-amber-300/25',
-    emerald: 'bg-emerald-400/12 text-emerald-200 border-emerald-300/25',
-    violet: 'bg-violet-400/15 text-violet-200 border-violet-300/30',
-    amber: 'bg-amber-500/15 text-amber-200 border-amber-400/30',
-    rose: 'bg-rose-500/15 text-rose-200 border-rose-400/30',
+    default: 'bg-white/[0.08] text-[#cdc5e8] border-[#c4b5fd]/18',
+    for: 'bg-[#2f7bff]/20 text-[#93c5fd] border-[#60a5fa]/40',
+    against: 'bg-[#ef233c]/20 text-[#fda4af] border-[#fb7185]/40',
+    steelman: 'bg-[#9333ea]/25 text-[#f0abfc] border-[#e879f9]/45',
+    gold: 'bg-[#9333ea]/22 text-[#e879f9] border-[#a855f7]/40',
+    emerald: 'bg-emerald-400/16 text-emerald-200 border-emerald-300/35',
+    violet: 'bg-[#9333ea]/22 text-[#e9d5ff] border-[#a855f7]/40',
+    amber: 'bg-amber-400/18 text-amber-200 border-amber-300/35',
+    rose: 'bg-[#ef233c]/20 text-[#fda4af] border-[#fb7185]/40',
   };
 
   return (
@@ -139,20 +151,20 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f0430]/80 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
     >
-      <div className="glass-panel w-full max-w-md rounded-2xl p-6 shadow-2xl">
+      <div className="glass-modal w-full max-w-md rounded-2xl p-6 shadow-2xl">
         <h2
           id="modal-title"
-          className="font-display text-2xl font-semibold text-[#f3efe6]"
+          className="font-display text-2xl font-semibold text-white"
         >
           {title}
         </h2>
         {description && (
-          <p className="mt-2 text-sm leading-relaxed text-[#c6c0b4]">
+          <p className="mt-2 text-sm leading-relaxed text-[#cdc5e8]">
             {description}
           </p>
         )}
@@ -183,7 +195,7 @@ export function Tabs<T extends string>({
   return (
     <div
       role="tablist"
-      className="inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1"
+      className="inline-flex rounded-xl border border-[#c4b5fd]/18 bg-[#261062]/50 p-1"
     >
       {options.map((opt) => {
         const active = opt.id === value;
@@ -195,10 +207,10 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.id)}
             className={cn(
-              'rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70',
+              'rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a855f7]/80',
               active
-                ? 'bg-[#f3efe6] text-[#07090e] shadow-sm'
-                : 'text-[#c6c0b4] hover:text-[#f3efe6]',
+                ? 'bg-white text-[#1d0857] shadow-sm'
+                : 'text-[#cdc5e8] hover:text-white',
             )}
           >
             {opt.label}

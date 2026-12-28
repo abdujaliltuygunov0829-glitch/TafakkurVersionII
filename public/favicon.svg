@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#281073" />
+      <stop offset="65%" stop-color="#1d0857" />
+      <stop offset="100%" stop-color="#0f0430" />
+    </radialGradient>
+    <radialGradient id="purpleCore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f5d0fe" />
+      <stop offset="45%" stop-color="#c026d3" />
+      <stop offset="100%" stop-color="#9333ea" />
+    </radialGradient>
+    <radialGradient id="purpleHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#9333ea" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="orbit" x1="12" y1="32" x2="52" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2f7bff" stop-opacity="0.75" />
+      <stop offset="50%" stop-color="#c026d3" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#ef233c" stop-opacity="0.75" />
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="16" fill="url(#bg)" />
+  <rect x="1" y="1" width="62" height="62" rx="15" stroke="#c4b5fd" stroke-opacity="0.22" stroke-width="1.5" />
+
+  <!-- Subtle fusion arc -->
+  <ellipse cx="32" cy="32" rx="20" ry="9" stroke="url(#orbit)" stroke-width="2" stroke-opacity="0.85" />
+
+  <!-- Hollow Purple aura -->
+  <circle cx="32" cy="32" r="18" fill="url(#purpleHalo)" />
+
+  <!-- FOR (Electric Cobalt Blue) dot left -->
+  <circle cx="17.5" cy="32" r="7" fill="#2f7bff" />
+  <circle cx="15.8" cy="30.2" r="2.2" fill="#93c5fd" fill-opacity="0.85" />
+
+  <!-- AGAINST (Vivid Crimson Red) dot right -->
+  <circle cx="46.5" cy="32" r="7" fill="#ef233c" />
+  <circle cx="44.8" cy="30.2" r="2.2" fill="#fda4af" fill-opacity="0.85" />
+
+  <!-- STEELMAN (Hollow Purple) fused center core -->
+  <circle cx="32" cy="32" r="8.5" fill="url(#purpleCore)" />
+  <circle cx="32" cy="32" r="3.4" fill="#ffffff" fill-opacity="0.92" />
+</svg>

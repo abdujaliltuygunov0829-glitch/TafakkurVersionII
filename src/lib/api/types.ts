@@ -126,34 +126,89 @@ export interface FinishRoundResponse {
   readonly exit_reason?: ExitReason | null;
 }
 
-export interface EvaluateDebateResponse {
-  readonly report: ThinkingReportDTO;
-  readonly newly_unlocked_achievements: readonly AchievementBadgeViewDTO[];
-  readonly idempotentHit: boolean;
+export type EvaluationJobStage =
+  | 'claim_extraction'
+  | 'eval_logic'
+  | 'eval_evidence'
+  | 'eval_pushback'
+  | 'eval_perspective'
+  | 'cross_side'
+  | 'reflection_writer';
+
+export type EvaluationJobStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+export type EvaluationJobNextAction =
+  | 'advance'
+  | 'poll_status'
+  | 'done'
+  | 'retry';
+
+export interface EvaluationJobError {
+  readonly code: string;
+  readonly message: string;
 }
+
+export interface EvaluationJobSnapshot {
+  readonly job_id: string | null;
+  readonly debate_id: string;
+  readonly status: EvaluationJobStatus;
+  readonly current_stage: EvaluationJobStage | 'completed';
+  readonly completed_stages: readonly EvaluationJobStage[];
+  readonly total_stages: number;
+  readonly progress_pct: number;
+  readonly is_leased: boolean;
+  readonly poll_after_ms: number;
+  readonly retry_after_ms: number | null;
+  readonly next_action: EvaluationJobNextAction;
+  readonly error: EvaluationJobError | null;
+  readonly evaluation: ThinkingReportDTO | null;
+}
+
+export interface EvaluateCompletedResponse {
+  readonly status: 'completed';
+  readonly idempotent_hit?: boolean;
+  readonly idempotentHit?: boolean;
+  readonly cache_hit?: boolean;
+  readonly evaluation: ThinkingReportDTO | null;
+  readonly report: ThinkingReportDTO | null;
+  readonly newly_unlocked_achievements?: readonly AchievementBadgeViewDTO[];
+  readonly job_id?: string | null;
+}
+
+export type EvaluateDebateResponse =
+  | EvaluateCompletedResponse
+  | EvaluationJobSnapshot;
 
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
   readonly savedUserTurn?: TurnViewDTO;
+  readonly retryAfterMs?: number;
 
   constructor(
     status: number,
     code: string,
     message: string,
     savedUserTurn?: TurnViewDTO,
+    retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.code = code;
     this.savedUserTurn = savedUserTurn;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
+export interface ApiRequestOptions {
+  readonly signal?: AbortSignal;
+  readonly forceRefresh?: boolean;
+}
+
 export interface TafakkurApiClient {
-  getHealth(): Promise<{ status: string }>;
-  getMe(): Promise<MeResponse>;
+  getHealth(options?: { signal?: AbortSignal }): Promise<{ status: string }>;
+  getMe(options?: ApiRequestOptions): Promise<MeResponse>;
   updatePreferences(patch: {
     handle?: string;
     timezone?: string;
@@ -162,13 +217,19 @@ export interface TafakkurApiClient {
   exportMyData(): Promise<Record<string, unknown>>;
   deleteAccount(): Promise<{ deleted: boolean }>;
 
-  getDailyTopic(): Promise<{ topic: PublicTopicResponse }>;
+  getDailyTopic(
+    options?: ApiRequestOptions,
+  ): Promise<{ topic: PublicTopicResponse }>;
   createDebate(topicId: string): Promise<{ debate: ClientDebateView }>;
   listDebates(
     limit?: number,
     offset?: number,
+    options?: ApiRequestOptions,
   ): Promise<{ debates: readonly DebateSummaryItem[] }>;
-  getDebate(debateId: string): Promise<{ debate: ClientDebateView }>;
+  getDebate(
+    debateId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<{ debate: ClientDebateView }>;
   deleteDebate(debateId: string): Promise<{ deleted: boolean }>;
   startDebate(debateId: string): Promise<{ status: DebateStatus }>;
   submitTurn(debateId: string, content: string): Promise<SubmitTurnResponse>;
@@ -180,8 +241,22 @@ export interface TafakkurApiClient {
     debateId: string,
   ): Promise<{ status: DebateStatus; abandoned_from_status: DebateStatus }>;
   resumeDebate(debateId: string): Promise<{ status: DebateStatus }>;
-  evaluateDebate(debateId: string): Promise<EvaluateDebateResponse>;
-  getReport(debateId: string): Promise<{ report: ThinkingReportDTO }>;
+  evaluateDebate(
+    debateId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<EvaluateDebateResponse>;
+  getEvaluationStatus(
+    debateId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<EvaluationJobSnapshot>;
+  advanceEvaluation(
+    debateId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<EvaluateDebateResponse>;
+  getReport(
+    debateId: string,
+    options?: ApiRequestOptions,
+  ): Promise<{ report: ThinkingReportDTO }>;
   completeDebate(
     debateId: string,
   ): Promise<{ status: DebateStatus; completed_at: string }>;

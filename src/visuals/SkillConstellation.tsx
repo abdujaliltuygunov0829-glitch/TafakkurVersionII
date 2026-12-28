@@ -70,7 +70,7 @@ export const SkillConstellation: React.FC<SkillConstellationProps> = ({
               key={ring}
               points={ringPoints}
               fill="none"
-              stroke="rgba(243, 239, 230, 0.1)"
+              stroke="rgba(244, 241, 252, 0.14)"
               strokeWidth={ring === 4 ? 1.2 : 0.8}
               strokeDasharray={ring === 4 ? undefined : '3 3'}
             />
@@ -88,7 +88,7 @@ export const SkillConstellation: React.FC<SkillConstellationProps> = ({
                 y1={cy}
                 x2={outer.x}
                 y2={outer.y}
-                stroke="rgba(243, 239, 230, 0.12)"
+                stroke="rgba(244, 241, 252, 0.16)"
                 strokeWidth={0.9}
               />
               <text
@@ -96,7 +96,7 @@ export const SkillConstellation: React.FC<SkillConstellationProps> = ({
                 y={labelPos.y}
                 textAnchor="middle"
                 dominantBaseline="middle"
-                className="fill-[#c6c0b4] text-[11px] font-medium"
+                className="fill-[#cdc5e8] text-[11px] font-medium"
               >
                 {axis.label}
               </text>
@@ -111,8 +111,8 @@ export const SkillConstellation: React.FC<SkillConstellationProps> = ({
           transition={{ duration: 0.55, ease: 'easeOut' }}
           style={{ transformOrigin: `${cx}px ${cy}px` }}
           points={polygonPoints}
-          fill="rgba(192, 132, 252, 0.18)"
-          stroke="rgba(192, 132, 252, 0.85)"
+          fill="rgba(168, 85, 247, 0.24)"
+          stroke="rgba(232, 121, 249, 0.9)"
           strokeWidth={2}
         />
 
@@ -131,9 +131,9 @@ export const SkillConstellation: React.FC<SkillConstellationProps> = ({
                 cx={p.x}
                 cy={p.y}
                 r={isHovered ? 6.5 : 4.5}
-                fill={isHovered ? '#f3efe6' : '#c084fc'}
-                stroke="#07090e"
-                strokeWidth={1.5}
+                fill={isHovered ? '#ffffff' : '#e879f9'}
+                stroke="#1d0857"
+                strokeWidth={1.6}
               />
             </g>
           );
@@ -141,17 +141,17 @@ export const SkillConstellation: React.FC<SkillConstellationProps> = ({
       </svg>
 
       {/* Hover detail readout */}
-      <div className="mt-2 h-6 text-center text-xs text-[#c6c0b4]">
+      <div className="mt-2 h-6 text-center text-xs text-[#cdc5e8]">
         {hovered ? (
           <span>
-            <strong className="text-[#f3efe6]">{hovered.label}:</strong>{' '}
+            <strong className="text-white">{hovered.label}:</strong>{' '}
             {hovered.bandLabel}{' '}
-            <span className="font-mono-code text-violet-300">
+            <span className="font-mono-code text-[#e879f9]">
               ({hovered.value.toFixed(hovered.value % 1 === 0 ? 0 : 1)}/4)
             </span>
           </span>
         ) : (
-          <span className="text-[#878279]">
+          <span className="text-[#9589bd]">
             Hover any constellation node to inspect tier
           </span>
         )}

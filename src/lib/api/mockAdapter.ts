@@ -16,12 +16,24 @@ import {
   ApiClientError,
   type ClientDebateView,
   type EvaluateDebateResponse,
+  type EvaluationJobSnapshot,
+  type EvaluationJobStage,
   type FinishRoundResponse,
   type MeResponse,
   type PublicTopicResponse,
   type SubmitTurnResponse,
   type TafakkurApiClient,
 } from './types.js';
+
+const MOCK_EVAL_STAGES: readonly EvaluationJobStage[] = [
+  'claim_extraction',
+  'eval_logic',
+  'eval_evidence',
+  'eval_pushback',
+  'eval_perspective',
+  'cross_side',
+  'reflection_writer',
+];
 
 const DEMO_TOPIC: PublicTopicResponse = {
   id: 'demo-topic-ai-art',
@@ -180,8 +192,22 @@ function makeSampleReport(debateId: string): ThinkingReportDTO {
   };
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export function createDevMockApiClient(): TafakkurApiClient {
@@ -244,6 +270,38 @@ export function createDevMockApiClient(): TafakkurApiClient {
   const completedDebateId = 'demo-completed-1';
   const debates = new Map<string, ClientDebateView>();
   const reports = new Map<string, ThinkingReportDTO>();
+  const evalJobs = new Map<
+    string,
+    { id: string; completedCount: number }
+  >();
+
+  function buildMockSnapshot(
+    debateId: string,
+    job: { id: string; completedCount: number },
+  ): EvaluationJobSnapshot {
+    const completed = MOCK_EVAL_STAGES.slice(0, job.completedCount);
+    const done = job.completedCount >= MOCK_EVAL_STAGES.length;
+    const currentStage: EvaluationJobStage | 'completed' = done
+      ? 'completed'
+      : MOCK_EVAL_STAGES[job.completedCount]!;
+    return {
+      job_id: job.id,
+      debate_id: debateId,
+      status: done ? 'completed' : 'queued',
+      current_stage: currentStage,
+      completed_stages: completed,
+      total_stages: MOCK_EVAL_STAGES.length,
+      progress_pct: done
+        ? 100
+        : Math.min(99, Math.round((completed.length / MOCK_EVAL_STAGES.length) * 100)),
+      is_leased: false,
+      poll_after_ms: done ? 0 : 180,
+      retry_after_ms: null,
+      next_action: done ? 'done' : 'advance',
+      error: null,
+      evaluation: done ? (reports.get(debateId) ?? null) : null,
+    };
+  }
 
   debates.set(completedDebateId, {
     id: completedDebateId,
@@ -534,8 +592,8 @@ export function createDevMockApiClient(): TafakkurApiClient {
       });
       return { status: target };
     },
-    async evaluateDebate(debateId): Promise<EvaluateDebateResponse> {
-      await delay(1400);
+    async evaluateDebate(debateId, options): Promise<EvaluateDebateResponse> {
+      await delay(180, options?.signal);
       const d = debates.get(debateId);
       if (!d) throw new ApiClientError(404, 'NOT_FOUND', 'Debate not found.');
       const existing = reports.get(debateId);
@@ -544,10 +602,90 @@ export function createDevMockApiClient(): TafakkurApiClient {
           debates.set(debateId, { ...d, status: 'REFLECTION' });
         }
         return {
+          status: 'completed',
+          idempotent_hit: true,
+          idempotentHit: true,
+          evaluation: existing,
           report: existing,
           newly_unlocked_achievements: [],
-          idempotentHit: true,
+          job_id: evalJobs.get(debateId)?.id ?? null,
         };
+      }
+      let job = evalJobs.get(debateId);
+      if (!job) {
+        job = { id: `mock-job-${Date.now()}`, completedCount: 0 };
+        evalJobs.set(debateId, job);
+      }
+      return buildMockSnapshot(debateId, job);
+    },
+    async getEvaluationStatus(
+      debateId,
+      options,
+    ): Promise<EvaluationJobSnapshot> {
+      await delay(120, options?.signal);
+      const d = debates.get(debateId);
+      if (!d) throw new ApiClientError(404, 'NOT_FOUND', 'Debate not found.');
+      const existing = reports.get(debateId);
+      const job = evalJobs.get(debateId);
+      if (existing) {
+        return {
+          job_id: job?.id ?? null,
+          debate_id: debateId,
+          status: 'completed',
+          current_stage: 'completed',
+          completed_stages: [...MOCK_EVAL_STAGES],
+          total_stages: MOCK_EVAL_STAGES.length,
+          progress_pct: 100,
+          is_leased: false,
+          poll_after_ms: 0,
+          retry_after_ms: null,
+          next_action: 'done',
+          error: null,
+          evaluation: existing,
+        };
+      }
+      if (!job) {
+        throw new ApiClientError(
+          404,
+          'NOT_FOUND',
+          'Evaluation job not found.',
+        );
+      }
+      return buildMockSnapshot(debateId, job);
+    },
+    async advanceEvaluation(
+      debateId,
+      options,
+    ): Promise<EvaluateDebateResponse> {
+      await delay(200, options?.signal);
+      const d = debates.get(debateId);
+      if (!d) throw new ApiClientError(404, 'NOT_FOUND', 'Debate not found.');
+      const existing = reports.get(debateId);
+      if (existing) {
+        return {
+          status: 'completed',
+          idempotent_hit: true,
+          idempotentHit: true,
+          evaluation: existing,
+          report: existing,
+          newly_unlocked_achievements: [],
+          job_id: evalJobs.get(debateId)?.id ?? null,
+        };
+      }
+      const job = evalJobs.get(debateId);
+      if (!job) {
+        throw new ApiClientError(
+          404,
+          'NOT_FOUND',
+          'Evaluation job not found. Call POST /evaluate first.',
+        );
+      }
+      job.completedCount = Math.min(
+        MOCK_EVAL_STAGES.length,
+        job.completedCount + 1,
+      );
+      if (job.completedCount < MOCK_EVAL_STAGES.length) {
+        return buildMockSnapshot(debateId, job);
       }
       const report = makeSampleReport(debateId);
       reports.set(debateId, report);
@@ -559,12 +697,24 @@ export function createDevMockApiClient(): TafakkurApiClient {
         total_xp: thinkingProfile.total_xp + report.xp_awarded,
       };
       return {
+        status: 'completed',
+        idempotent_hit: false,
+        idempotentHit: false,
+        evaluation: report,
         report,
         newly_unlocked_achievements: report.newly_unlocked_achievements,
-        idempotentHit: false,
+        job_id: job.id,
       };
     },
     async getReport(debateId) {
+      const d = debates.get(debateId);
+      if (d && d.status !== 'REFLECTION' && d.status !== 'COMPLETE') {
+        throw new ApiClientError(
+          409,
+          'REPORT_NOT_READY',
+          'Thinking Report is only available after evaluation.',
+        );
+      }
       const report = reports.get(debateId);
       if (!report) throw new ApiClientError(404, 'NOT_FOUND', 'Report not found.');
       return { report };

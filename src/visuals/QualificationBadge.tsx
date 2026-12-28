@@ -26,49 +26,49 @@ const STYLE_MAP: Record<
     symbol: '!*',
     label: 'Tricky',
     classes:
-      'qual-shimmer-tricky border-violet-300/50 text-violet-100 shadow-[0_0_20px_rgba(192,132,252,0.28)]',
+      'qual-shimmer-tricky border-[#e879f9]/60 text-fuchsia-100 shadow-[0_0_20px_rgba(192,38,211,0.34)]',
   },
   brilliant: {
     symbol: '!!',
     label: 'Brilliant',
     classes:
-      'qual-shimmer-brilliant border-cyan-300/45 text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.22)]',
+      'qual-shimmer-brilliant border-cyan-300/55 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.28)]',
   },
   best: {
     symbol: 'B',
     label: 'Best',
-    classes: 'bg-emerald-400/15 border-emerald-300/35 text-emerald-200',
+    classes: 'bg-emerald-400/18 border-emerald-300/45 text-emerald-100',
   },
   good: {
     symbol: 'G',
     label: 'Good',
-    classes: 'bg-green-300/10 border-green-300/25 text-green-200',
+    classes: 'bg-green-400/14 border-green-300/35 text-green-100',
   },
   textbook: {
     symbol: 'BK',
     label: 'Textbook',
-    classes: 'bg-amber-400/12 border-amber-300/30 text-amber-200',
+    classes: 'bg-[#2f7bff]/20 border-[#60a5fa]/45 text-blue-100',
   },
   inaccuracy: {
     symbol: '?!',
     label: 'Inaccuracy',
-    classes: 'bg-amber-400/14 border-amber-400/35 text-amber-200',
+    classes: 'bg-amber-400/18 border-amber-300/45 text-amber-100',
   },
   mistake: {
     symbol: '?',
     label: 'Mistake',
-    classes: 'bg-orange-400/15 border-orange-400/35 text-orange-200',
+    classes: 'bg-orange-400/20 border-orange-300/45 text-orange-100',
   },
   miss: {
     symbol: 'MS',
     label: 'Miss',
     classes:
-      'bg-slate-400/[0.06] border-dashed border-slate-400/45 text-slate-300',
+      'bg-slate-300/10 border-dashed border-slate-300/50 text-slate-200',
   },
   blunder: {
     symbol: '??',
     label: 'Blunder',
-    classes: 'bg-red-500/16 border-red-400/40 text-red-200',
+    classes: 'bg-[#ef233c]/22 border-[#fb7185]/50 text-rose-100',
   },
 };
 

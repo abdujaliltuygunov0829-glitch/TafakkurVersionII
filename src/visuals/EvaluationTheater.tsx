@@ -1,78 +1,138 @@
 // =============================================================================
 // src/visuals/EvaluationTheater.tsx
-// Staged progress visualizer during EVALUATING.
-// Strictly isolated from API/domain layers; respects prefers-reduced-motion.
+// Real 7-stage checkpointed progress visualizer during EVALUATING with
+// Hollow Purple synthesis glow. Strictly isolated from API/domain layers;
+// respects prefers-reduced-motion.
 // =============================================================================
 
 import { motion, useReducedMotion } from 'motion/react';
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 
-const STAGES = [
-  'Mapping claims across Round 1, Round 2, and Steelman…',
-  'Checking logic, evidence, and move qualifications…',
-  'Comparing both sides for consistency and double standards…',
-  'Building your qualitative Thinking Report…',
+const EVALUATION_STAGES = [
+  {
+    key: 'claim_extraction',
+    label: 'Extracting core claims across Round 1, Round 2, and Steelman',
+  },
+  {
+    key: 'eval_logic',
+    label: 'Auditing logical structure and move qualifications',
+  },
+  {
+    key: 'eval_evidence',
+    label: 'Checking evidence, mechanisms, and claim grounding',
+  },
+  {
+    key: 'eval_pushback',
+    label: 'Measuring direct engagement with opponent pushback',
+  },
+  {
+    key: 'eval_perspective',
+    label: 'Evaluating Steelman depth, charity, and fidelity',
+  },
+  {
+    key: 'cross_side',
+    label: 'Comparing consistency and standards across both sides',
+  },
+  {
+    key: 'reflection_writer',
+    label: 'Synthesizing your qualitative Thinking Report',
+  },
 ] as const;
 
 export interface EvaluationTheaterProps {
+  status?: 'queued' | 'running' | 'completed' | 'failed';
+  currentStage?: string | null;
+  completedStages?: readonly string[];
+  progressPct?: number;
+  retryingMessage?: string | null;
   errorMessage?: string | null;
   onRetry?: () => void;
 }
 
 export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
-  errorMessage,
+  status = 'queued',
+  currentStage = 'claim_extraction',
+  completedStages = [],
+  progressPct = 0,
+  retryingMessage = null,
+  errorMessage = null,
   onRetry,
 }) => {
   const prefersReduced = useReducedMotion();
-  const [stageIdx, setStageIdx] = useState(0);
-
-  useEffect(() => {
-    if (errorMessage) return;
-    const id = window.setInterval(() => {
-      setStageIdx((prev) => (prev < STAGES.length - 1 ? prev + 1 : prev));
-    }, 1500);
-    return () => window.clearInterval(id);
-  }, [errorMessage]);
+  const isFailed = status === 'failed' || Boolean(errorMessage);
+  const completedSet = new Set(completedStages);
+  const clampedPct = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        progressPct > 0
+          ? progressPct
+          : (completedStages.length / EVALUATION_STAGES.length) * 100,
+      ),
+    ),
+  );
 
   return (
     <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-center justify-center px-4 text-center">
-      {!errorMessage ? (
+      {!isFailed ? (
         <>
           <motion.div
-            animate={
-              prefersReduced
-                ? undefined
-                : { rotate: 360 }
-            }
-            transition={{ repeat: Infinity, duration: 8, ease: 'linear' }}
-            className="mb-8 flex h-20 w-20 items-center justify-center rounded-full border border-violet-300/30 bg-violet-500/10 shadow-[0_0_40px_rgba(192,132,252,0.2)]"
+            animate={prefersReduced ? undefined : { rotate: 360 }}
+            transition={{ repeat: Infinity, duration: 7, ease: 'linear' }}
+            className="mb-6 flex h-20 w-20 items-center justify-center rounded-full border border-[#a855f7]/45 bg-[#9333ea]/18 shadow-[0_0_44px_rgba(147,51,234,0.38)]"
           >
-            <div className="h-10 w-10 rounded-full border-2 border-t-cyan-300 border-r-violet-400 border-b-transparent border-l-transparent" />
+            <div className="h-10 w-10 rounded-full border-2 border-t-[#2f7bff] border-r-[#e879f9] border-b-[#ef233c] border-l-transparent" />
           </motion.div>
 
-          <h1 className="font-display text-3xl font-semibold text-[#f3efe6] sm:text-4xl">
+          <h1 className="font-display text-3xl font-semibold text-white sm:text-4xl">
             Examining Your Reasoning
           </h1>
 
-          <div className="mt-6 w-full space-y-2.5 text-left">
-            {STAGES.map((label, idx) => {
-              const done = idx < stageIdx;
-              const active = idx === stageIdx;
+          {/* Progress Bar + Stage Counter */}
+          <div className="mt-5 w-full">
+            <div className="mb-2 flex items-center justify-between text-xs text-[#cdc5e8]">
+              <span className="font-mono-code text-[11px] text-[#e879f9]">
+                Stage {Math.min(completedStages.length + 1, EVALUATION_STAGES.length)} of{' '}
+                {EVALUATION_STAGES.length}
+              </span>
+              <span className="font-mono-code text-[11px] text-[#cdc5e8]">
+                {clampedPct}%
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#0f0430]/70 ring-1 ring-[#c4b5fd]/16">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#2f7bff] via-[#a855f7] to-[#e879f9] transition-all duration-500 ease-out"
+                style={{ width: `${Math.max(4, clampedPct)}%` }}
+              />
+            </div>
+          </div>
+
+          {retryingMessage && (
+            <p className="mt-3 text-xs text-[#e879f9]/90">{retryingMessage}</p>
+          )}
+
+          {/* 7-Stage Checkpointed Checklist */}
+          <div className="mt-5 w-full space-y-2 text-left">
+            {EVALUATION_STAGES.map((stage) => {
+              const done =
+                status === 'completed' || completedSet.has(stage.key);
+              const active = !done && currentStage === stage.key;
               return (
                 <div
-                  key={label}
-                  className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-sm transition-all ${
+                  key={stage.key}
+                  className={`flex items-center gap-3 rounded-xl border px-4 py-2.5 text-sm transition-all ${
                     active
-                      ? 'border-violet-300/40 bg-violet-400/10 text-[#f3efe6]'
+                      ? 'border-[#a855f7]/55 bg-[#9333ea]/24 text-white shadow-[0_0_24px_rgba(147,51,234,0.22)]'
                       : done
-                        ? 'border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-200'
-                        : 'border-white/5 bg-white/[0.02] text-[#878279]'
+                        ? 'border-emerald-400/30 bg-emerald-400/[0.1] text-emerald-200'
+                        : 'border-[#c4b5fd]/12 bg-[#261062]/35 text-[#9589bd]'
                   }`}
                 >
-                  <span className="font-mono-code text-xs">
+                  <span className="font-mono-code w-4 text-center text-xs">
                     {done ? '✓' : active ? '●' : '○'}
                   </span>
-                  <span>{label}</span>
+                  <span className="leading-snug">{stage.label}</span>
                 </div>
               );
             })}
@@ -80,15 +140,23 @@ export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
         </>
       ) : (
         <div className="glass-panel w-full rounded-2xl p-6 text-center">
-          <h2 className="font-display text-2xl font-semibold text-[#f3efe6]">
+          <h2 className="font-display text-2xl font-semibold text-white">
             Evaluation Paused
           </h2>
-          <p className="mt-2 text-sm text-[#c6c0b4]">{errorMessage}</p>
+          <p className="mt-2 text-sm text-[#cdc5e8]">
+            {errorMessage ??
+              'An evaluation stage could not complete. Your completed stages are saved—retry to resume from the last checkpoint.'}
+          </p>
+          {completedStages.length > 0 && (
+            <p className="font-mono-code mt-2 text-[11px] text-[#9589bd]">
+              Checkpointed: {completedStages.length}/{EVALUATION_STAGES.length} stages saved
+            </p>
+          )}
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
-              className="mt-5 rounded-xl bg-[#f3efe6] px-5 py-2.5 text-sm font-semibold text-[#07090e] hover:bg-white cursor-pointer"
+              className="mt-5 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-[#1d0857] shadow-[0_0_24px_rgba(168,85,247,0.3)] hover:bg-[#f4f1fc] cursor-pointer"
             >
               Retry Evaluation
             </button>
