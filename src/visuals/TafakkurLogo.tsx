@@ -19,6 +19,8 @@ export type TafakkurLogoSize = 'sm' | 'md' | 'lg';
 export interface TafakkurLogoProps {
   mode?: TafakkurLogoMode;
   size?: TafakkurLogoSize;
+  /** Wordmark ink tone: `'light'` on dark indigo canvases, `'ink'` on warm ivory paper cards. */
+  tone?: 'light' | 'ink';
   /** Direction for `mode="switch"` horizontal streak animation. */
   switchDirection?: 'for-to-against' | 'against-to-for';
   className?: string;
@@ -60,11 +62,13 @@ const SIZE_CONFIG: Record<
 export const TafakkurLogo: React.FC<TafakkurLogoProps> = ({
   mode = 'idle',
   size = 'sm',
+  tone = 'light',
   switchDirection = 'for-to-against',
   className = '',
 }) => {
   const prefersReduced = useReducedMotion();
   const cfg = SIZE_CONFIG[size];
+  const wordmarkTextColor = tone === 'ink' ? 'text-[#1d0857]' : 'text-[#f3eee6]';
 
   const isForToAgainst = switchDirection === 'for-to-against';
 
@@ -237,7 +241,7 @@ export const TafakkurLogo: React.FC<TafakkurLogoProps> = ({
         )}
 
         <span
-          className={`font-wordmark relative z-10 font-extrabold text-white ${cfg.textClass}`}
+          className={`font-wordmark relative z-10 font-extrabold ${wordmarkTextColor} ${cfg.textClass}`}
         >
           tafakkur
         </span>
@@ -265,7 +269,7 @@ export const TafakkurLogo: React.FC<TafakkurLogoProps> = ({
     >
       {(mode === 'for' || mode === 'idle' || mode === 'steelman') &&
         renderDot(mode, `left-${mode}`)}
-      <span className={`font-wordmark font-extrabold text-white ${cfg.textClass}`}>
+      <span className={`font-wordmark font-extrabold ${wordmarkTextColor} ${cfg.textClass}`}>
         tafakkur
       </span>
       {mode === 'against' && renderDot('against', 'right-against')}

@@ -17,7 +17,9 @@ import {
 import { AuthPage } from './pages/AuthPage.js';
 import { DebateArenaPage } from './pages/DebateArenaPage.js';
 import { HomePage } from './pages/HomePage.js';
+import { JournalPage } from './pages/JournalPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
+import { SettingsPage } from './pages/SettingsPage.js';
 import { ThinkingReportPage } from './pages/ThinkingReportPage.js';
 import { HollowPurpleIntro } from './visuals/HollowPurpleIntro.js';
 
@@ -125,11 +127,18 @@ export const App: React.FC = () => {
       >
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/journal" element={<JournalPage />} />
           <Route path="/debates/:id" element={<DebateArenaPage />} />
           <Route path="/debates/:id/report" element={<ThinkingReportPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route
-            path="/profile"
-            element={<ProfilePage onAccountDeleted={() => setAuthenticated(false)} />}
+            path="/settings"
+            element={
+              <SettingsPage
+                onAccountDeleted={() => setAuthenticated(false)}
+                onSignOut={() => void handleSignOut()}
+              />
+            }
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

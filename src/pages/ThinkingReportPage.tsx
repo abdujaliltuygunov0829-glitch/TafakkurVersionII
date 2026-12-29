@@ -1,10 +1,18 @@
 // =============================================================================
-// src/pages/ThinkingReportPage.tsx — Screen 8 (REFLECTION / COMPLETE)
-// NO "YOU WON" framing. Qualitative Thinking Report, chess qualifications,
-// 6-axis SkillConstellation, XP, Reflection cards, and rare badge reveal.
+// src/pages/ThinkingReportPage.tsx — Editorial Ivory Thinking Report
+// Leads with Lovable's high-contrast warm-ivory editorial paper card
+// ("What Tafakkur noticed"), followed cleanly below by real backend data:
+// newly unlocked achievements, chess move qualifications, 6-axis
+// SkillConstellation, dimension breakdown, and verbatim-quoted move review.
 // =============================================================================
 
-import { Award, CheckCircle2, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import {
+  Award,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+} from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -13,11 +21,11 @@ import {
   type ArgumentQualification,
   type ThinkingReportDTO,
 } from '../../shared/types/domain.js';
-import { Badge, Button, Card } from '../components/ui/primitives.js';
 import { apiClient, apiSwrCache, isAbortError } from '../lib/api/client.js';
 import { ApiClientError, type ClientDebateView } from '../lib/api/types.js';
 import { QualificationBadge } from '../visuals/QualificationBadge.js';
 import { SkillConstellation } from '../visuals/SkillConstellation.js';
+import { TafakkurLogo } from '../visuals/TafakkurLogo.js';
 
 export const ThinkingReportPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -77,39 +85,41 @@ export const ThinkingReportPage: React.FC = () => {
       await apiClient.completeDebate(id);
       navigate('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to complete debate.');
+      setError(
+        err instanceof Error ? err.message : 'Failed to complete debate.',
+      );
       setCompleting(false);
     }
   };
 
-  if (error) {
+  if (error && !report) {
     return (
-      <Card className="mx-auto max-w-lg text-center">
+      <div className="mx-auto max-w-lg px-6 py-16 text-center">
         <p className="text-sm text-rose-200">{error}</p>
-        <Button className="mt-4" onClick={() => navigate('/')}>
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="btn-ivory mt-5 h-11 px-6 text-sm"
+        >
           Return Home
-        </Button>
-      </Card>
+        </button>
+      </div>
     );
   }
 
   if (!report) {
     return (
-      <div className="animate-pulse space-y-6" aria-label="Loading Thinking Report">
-        <div className="space-y-2">
-          <div className="h-5 w-36 rounded-full bg-white/10" />
-          <div className="h-9 w-3/4 rounded-lg bg-white/12" />
-        </div>
-        <Card subtle className="h-20" />
-        <div className="grid gap-6 lg:grid-cols-5">
-          <Card className="h-72 lg:col-span-2" />
-          <Card className="h-72 lg:col-span-3" />
-        </div>
+      <div
+        className="mx-auto max-w-[820px] animate-pulse space-y-6 px-6 py-10 sm:px-10"
+        aria-label="Loading Thinking Report"
+      >
+        <div className="h-80 rounded bg-[#f3eee6]/12" />
+        <div className="h-24 rounded bg-[#f3eee6]/8" />
+        <div className="h-64 rounded bg-[#f3eee6]/8" />
       </div>
     );
   }
 
-  // Qualification summary counts in canonical order
   const qualCounts = new Map<ArgumentQualification, number>();
   for (const ann of report.annotations) {
     qualCounts.set(ann.qualification, (qualCounts.get(ann.qualification) ?? 0) + 1);
@@ -123,219 +133,249 @@ export const ThinkingReportPage: React.FC = () => {
   }));
 
   return (
-    <div className="space-y-6">
-      {/* Header — No "YOU WON" framing */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Badge tone="steelman">Thinking Report</Badge>
-            <span className="font-mono-code text-xs text-[#e879f9]">
-              +{report.xp_awarded} XP
-            </span>
-          </div>
-          <h1 className="font-display mt-2 text-3xl font-semibold text-white sm:text-4xl">
-            {report.cross_side_summary.headline}
-          </h1>
+    <div className="mx-auto max-w-[860px] space-y-10 px-6 py-7 sm:px-10 lg:py-12">
+      {/* Inline error notice if completeDebate fails */}
+      {error && (
+        <div className="rounded border border-[#fb7185]/45 bg-[#ef233c]/16 px-4 py-3 text-xs text-rose-100">
+          {error}
         </div>
-        <Button onClick={handleComplete} disabled={completing}>
+      )}
+
+      {/* Hero Warm-Ivory Editorial Reflection Paper Card */}
+      <article className="reflect-card editorial-emerge">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TafakkurLogo tone="ink" mode="steelman" size="sm" />
+          <span className="font-mono-code rounded border border-[#1d0857]/18 bg-[#1d0857]/[0.06] px-2.5 py-1 text-xs font-medium text-[#1d0857]">
+            +{report.xp_awarded} XP
+          </span>
+        </div>
+
+        <p className="mt-5 text-sm text-[#1d0857]/70">What Tafakkur noticed</p>
+
+        <h1 className="font-display mt-2 text-[clamp(1.95rem,5.5vw,2.75rem)] leading-[1.1] font-medium tracking-[-0.02em] text-[#1d0857]">
+          {report.cross_side_summary.headline}
+        </h1>
+
+        <div className="reflect-card-divider mt-6 pt-5">
+          <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[#1d0857]/70 uppercase">
+            <span className="h-2 w-2 rounded-full bg-[#2f7bff]" />
+            What landed (Round 1)
+          </h2>
+          <p className="mt-1.5 text-[15px] leading-[1.6] text-[#1d0857]">
+            {report.cross_side_summary.strongest_round1_point}
+          </p>
+        </div>
+
+        <div className="reflect-card-divider mt-5 pt-5">
+          <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[#1d0857]/70 uppercase">
+            <span className="h-2 w-2 rounded-full bg-[#ef233c]" />
+            After the Switch (Round 2)
+          </h2>
+          <p className="mt-1.5 text-[15px] leading-[1.6] text-[#1d0857]">
+            {report.cross_side_summary.strongest_round2_point}
+          </p>
+        </div>
+
+        <div className="reflect-card-divider mt-5 pt-5">
+          <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[#1d0857]/70 uppercase">
+            <span className="h-2 w-2 rounded-full bg-[#9333ea]" />
+            Strongest opposing case (Steelman)
+          </h2>
+          <p className="mt-1.5 text-[15px] leading-[1.6] text-[#1d0857]">
+            {report.cross_side_summary.steelman_takeaway}
+          </p>
+        </div>
+
+        <div className="reflect-card-divider mt-5 pt-5">
+          <h2 className="text-xs font-semibold tracking-wider text-[#1d0857]/70 uppercase">
+            Try next time
+          </h2>
+          <p className="mt-1.5 text-[15px] leading-[1.6] text-[#1d0857]">
+            {report.cross_side_summary.next_practice_focus}
+          </p>
+        </div>
+
+        {debate?.topic.question && (
+          <p className="mt-7 text-xs text-[#1d0857]/65">
+            {debate.topic.question}
+          </p>
+        )}
+      </article>
+
+      {/* Primary Action Bar */}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={handleComplete}
+          disabled={completing}
+          className="btn-ivory flex-1 sm:flex-none sm:min-w-[260px]"
+        >
           <CheckCircle2 className="h-4 w-4" />
-          {debate?.status === 'COMPLETE'
-            ? 'Return Home'
-            : completing
-              ? 'Saving…'
-              : 'Complete & Return Home'}
-        </Button>
+          <span>
+            {debate?.status === 'COMPLETE'
+              ? 'Back to Home'
+              : completing
+                ? 'Saving…'
+                : 'Complete & return home'}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/journal')}
+          className="btn-editorial-outline"
+        >
+          Open Journal
+        </button>
       </div>
 
-      {/* Newly Unlocked Rare Achievement Reveal */}
+      {/* Newly Unlocked Rare Achievements */}
       {report.newly_unlocked_achievements.length > 0 && (
-        <Card className="border-[#a855f7]/45 bg-[#9333ea]/16">
-          <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[#f0abfc] uppercase">
+        <section className="border-t border-[#f3eee6]/16 pt-7">
+          <div className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] text-[#e879f9] uppercase">
             <Sparkles className="h-4 w-4" />
-            Rare Achievement Unlocked
+            Rare achievement unlocked
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {report.newly_unlocked_achievements.map((ach) => (
               <div
                 key={ach.code}
-                className="flex items-start gap-3 rounded-xl border border-[#c4b5fd]/16 bg-[#0f0430]/45 p-3.5"
+                className="rounded border border-[#a855f7]/45 bg-[#9333ea]/14 p-4"
               >
-                <Award className="mt-0.5 h-5 w-5 shrink-0 text-[#e879f9]" />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-white">
+                <div className="flex items-start gap-3">
+                  <Award className="mt-0.5 h-5 w-5 shrink-0 text-[#e879f9]" />
+                  <div>
+                    <div className="font-display text-xl font-medium text-[#f3eee6]">
                       {ach.name}
-                    </span>
-                    <Badge tone="steelman" className="capitalize">
+                    </div>
+                    <div className="text-xs capitalize text-[#e879f9]">
                       {ach.rarity.replace('_', ' ')}
-                    </Badge>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#cdc5e8]">
+                      {ach.public_description}
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-[#cdc5e8]">
-                    {ach.public_description}
-                  </p>
                 </div>
               </div>
             ))}
           </div>
-        </Card>
+        </section>
       )}
 
-      {/* Chess Qualification Summary Pill Bar */}
-      <Card subtle>
-        <div className="mb-3 text-xs font-medium tracking-wider text-[#9589bd] uppercase">
-          Move Qualifications
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {ARGUMENT_QUALIFICATIONS.filter((q) => (qualCounts.get(q) ?? 0) > 0).map(
-            (q) => (
-              <QualificationBadge
-                key={q}
-                qualification={q}
-                count={qualCounts.get(q)}
-              />
-            ),
-          )}
+      {/* Chess-Inspired Move Qualifications */}
+      <section className="border-t border-[#f3eee6]/16 pt-7">
+        <p className="text-sm text-[#9e93c4]">Move qualifications</p>
+        <div className="mt-3.5 flex flex-wrap gap-2">
+          {ARGUMENT_QUALIFICATIONS.filter(
+            (q) => (qualCounts.get(q) ?? 0) > 0,
+          ).map((q) => (
+            <QualificationBadge
+              key={q}
+              qualification={q}
+              count={qualCounts.get(q)}
+            />
+          ))}
           {report.annotations.length === 0 && (
-            <span className="text-xs text-[#9589bd]">
+            <span className="text-sm text-[#9e93c4]">
               No move annotations recorded for this session.
             </span>
           )}
         </div>
-      </Card>
+      </section>
 
-      {/* Skill Constellation + Discrete 0..4 Tier Breakdown */}
-      <div className="grid gap-6 lg:grid-cols-5">
-        <Card className="flex flex-col items-center justify-center lg:col-span-2">
-          <div className="mb-2 text-xs font-medium tracking-wider text-[#9589bd] uppercase">
-            Skill Constellation
-          </div>
+      {/* 6-Axis Skill Constellation + Editorial Dimension Breakdown */}
+      <section className="grid gap-8 border-t border-[#f3eee6]/16 pt-7 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="flex flex-col items-center lg:items-start">
+          <p className="mb-3 text-sm text-[#9e93c4]">Skill constellation</p>
           <SkillConstellation axes={constellationAxes} size={265} />
-        </Card>
-
-        <Card className="space-y-3 lg:col-span-3">
-          <div className="text-xs font-medium tracking-wider text-[#9589bd] uppercase">
-            6 Reasoning Dimensions
-          </div>
-          {SKILL_DIMENSIONS.map((dim) => {
-            const d = report.dimensions[dim];
-            return (
-              <div
-                key={dim}
-                className="rounded-xl border border-[#c4b5fd]/14 bg-[#0f0430]/35 p-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold capitalize text-white">
-                    {dim}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-[#e879f9]">
-                      {d.label}
-                    </span>
-                    <span className="font-mono-code text-xs text-[#9589bd]">
-                      {d.band}/4
-                    </span>
-                  </div>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#cdc5e8]">
-                  {d.summary}
-                </p>
-              </div>
-            );
-          })}
-        </Card>
-      </div>
-
-      {/* Expandable Turn-by-Turn Annotated Review */}
-      <Card>
-        <div className="mb-4 text-xs font-medium tracking-wider text-[#9589bd] uppercase">
-          Annotated Move Review
         </div>
-        <div className="space-y-2.5">
+
+        <div>
+          <p className="text-sm text-[#9e93c4]">6 reasoning dimensions</p>
+          <ul className="mt-3 divide-y divide-[#f3eee6]/14 border-t border-[#f3eee6]/14">
+            {SKILL_DIMENSIONS.map((dim) => {
+              const d = report.dimensions[dim];
+              return (
+                <li key={dim} className="py-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[15px] font-medium capitalize text-[#f3eee6]">
+                      {dim}
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs font-medium text-[#e879f9]">
+                        {d.label}
+                      </span>
+                      <span className="font-mono-code text-xs text-[#9e93c4]">
+                        {d.band}/4
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#cdc5e8]">
+                    {d.summary}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </section>
+
+      {/* Expandable Turn-by-Turn Annotated Move Review */}
+      <section className="border-t border-[#f3eee6]/16 pt-7">
+        <p className="text-sm text-[#9e93c4]">Annotated move review</p>
+        {report.annotations.length === 0 ? (
+          <p className="mt-3 text-sm text-[#9e93c4]">
+            No turn-by-turn move annotations were recorded for this session.
+          </p>
+        ) : (
+        <div className="mt-4 divide-y divide-[#f3eee6]/14 border-y border-[#f3eee6]/14">
           {report.annotations.map((ann, idx) => {
             const open = expandedIdx === idx;
             return (
               <div
                 key={`${ann.turn_code ?? 'omission'}-${idx}`}
-                className={`rounded-xl border transition ${
-                  ann.is_omission
-                    ? 'border-dashed border-slate-300/35 bg-slate-300/[0.06]'
-                    : 'border-[#c4b5fd]/14 bg-[#0f0430]/35'
-                }`}
+                className={ann.is_omission ? 'bg-[#f3eee6]/[0.03]' : ''}
               >
                 <button
                   type="button"
                   onClick={() => setExpandedIdx(open ? null : idx)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left cursor-pointer"
+                  className="flex w-full items-center justify-between gap-3 py-3.5 text-left cursor-pointer"
                 >
                   <div className="flex flex-wrap items-center gap-2.5">
                     <QualificationBadge
                       qualification={ann.qualification}
                       size="sm"
                     />
-                    <span className="font-mono-code text-xs text-[#cdc5e8]">
+                    <span className="font-mono-code text-xs text-[#f3eee6]">
                       {ann.turn_code ?? 'Omission'}
                     </span>
-                    <span className="text-xs text-[#9589bd]">
+                    <span className="text-xs text-[#9e93c4]">
                       {ann.round.replace('_', ' ')}
                     </span>
                   </div>
                   {open ? (
-                    <ChevronUp className="h-4 w-4 text-[#9589bd]" />
+                    <ChevronUp className="h-4 w-4 text-[#9e93c4]" />
                   ) : (
-                    <ChevronDown className="h-4 w-4 text-[#9589bd]" />
+                    <ChevronDown className="h-4 w-4 text-[#9e93c4]" />
                   )}
                 </button>
                 {open && (
-                  <div className="border-t border-[#c4b5fd]/12 px-4 py-3 text-xs leading-relaxed">
+                  <div className="pb-4 text-sm leading-relaxed">
                     {ann.quote_excerpt && (
-                      <blockquote className="mb-2.5 border-l-2 border-[#a855f7] pl-3 italic text-[#f4f1fc]">
-                        &ldquo;{ann.quote_excerpt}&rdquo;
+                      <blockquote className="font-display mb-2.5 border-l-2 border-[#a855f7] pl-3.5 text-[19px] italic text-[#f3eee6]">
+                        “{ann.quote_excerpt}”
                       </blockquote>
                     )}
-                    <p className="text-[#cdc5e8]">{ann.explanation}</p>
+                    <p className="text-xs leading-relaxed text-[#cdc5e8]">
+                      {ann.explanation}
+                    </p>
                   </div>
                 )}
               </div>
             );
           })}
         </div>
-      </Card>
-
-      {/* Qualitative Reflection Cards */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card subtle>
-          <div className="text-xs font-medium tracking-wider text-[#60a5fa] uppercase">
-            What Landed (Round 1)
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-[#f4f1fc]">
-            {report.cross_side_summary.strongest_round1_point}
-          </p>
-        </Card>
-        <Card subtle>
-          <div className="text-xs font-medium tracking-wider text-[#fb7185] uppercase">
-            After The Switch (Round 2)
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-[#f4f1fc]">
-            {report.cross_side_summary.strongest_round2_point}
-          </p>
-        </Card>
-        <Card subtle>
-          <div className="text-xs font-medium tracking-wider text-[#e879f9] uppercase">
-            Strongest Opposing Case (Steelman)
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-[#f4f1fc]">
-            {report.cross_side_summary.steelman_takeaway}
-          </p>
-        </Card>
-        <Card subtle>
-          <div className="text-xs font-medium tracking-wider text-emerald-300 uppercase">
-            Next Target
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-[#f4f1fc]">
-            {report.cross_side_summary.next_practice_focus}
-          </p>
-        </Card>
-      </div>
+        )}
+      </section>
     </div>
   );
 };

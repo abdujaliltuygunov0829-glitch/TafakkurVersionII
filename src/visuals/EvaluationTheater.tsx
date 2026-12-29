@@ -1,12 +1,14 @@
 // =============================================================================
 // src/visuals/EvaluationTheater.tsx
-// Real 7-stage checkpointed progress visualizer during EVALUATING with
-// Hollow Purple synthesis glow. Strictly isolated from API/domain layers;
-// respects prefers-reduced-motion.
+// Calm editorial 7-stage checkpointed evaluation progress visualizer on the
+// Hollow Purple synthesis canvas. Preserves full backend stage tracking,
+// retry/backoff notices, and manual Retry Evaluation recovery.
+// Strictly isolated from API/domain layers; respects prefers-reduced-motion.
 // =============================================================================
 
 import { motion, useReducedMotion } from 'motion/react';
 import React from 'react';
+import { TafakkurLogo } from './TafakkurLogo.js';
 
 const EVALUATION_STAGES = [
   {
@@ -35,7 +37,7 @@ const EVALUATION_STAGES = [
   },
   {
     key: 'reflection_writer',
-    label: 'Synthesizing your qualitative Thinking Report',
+    label: 'Writing your qualitative Thinking Report',
   },
 ] as const;
 
@@ -74,95 +76,111 @@ export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
   );
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-center justify-center px-4 text-center">
-      {!isFailed ? (
-        <>
-          <motion.div
-            animate={prefersReduced ? undefined : { rotate: 360 }}
-            transition={{ repeat: Infinity, duration: 7, ease: 'linear' }}
-            className="mb-6 flex h-20 w-20 items-center justify-center rounded-full border border-[#a855f7]/45 bg-[#9333ea]/18 shadow-[0_0_44px_rgba(147,51,234,0.38)]"
-          >
-            <div className="h-10 w-10 rounded-full border-2 border-t-[#2f7bff] border-r-[#e879f9] border-b-[#ef233c] border-l-transparent" />
-          </motion.div>
+    <main className="editorial-canvas steelman-side">
+      <div className="mx-auto flex min-h-[100svh] max-w-xl flex-col justify-center px-6 py-16 text-center">
+        <div className="mb-8 flex justify-center">
+          <TafakkurLogo mode="steelman" size="sm" />
+        </div>
 
-          <h1 className="font-display text-3xl font-semibold text-white sm:text-4xl">
-            Examining Your Reasoning
-          </h1>
-
-          {/* Progress Bar + Stage Counter */}
-          <div className="mt-5 w-full">
-            <div className="mb-2 flex items-center justify-between text-xs text-[#cdc5e8]">
-              <span className="font-mono-code text-[11px] text-[#e879f9]">
-                Stage {Math.min(completedStages.length + 1, EVALUATION_STAGES.length)} of{' '}
-                {EVALUATION_STAGES.length}
-              </span>
-              <span className="font-mono-code text-[11px] text-[#cdc5e8]">
-                {clampedPct}%
-              </span>
+        {!isFailed ? (
+          <>
+            <div className="mb-6 flex justify-center">
+              <motion.span
+                aria-hidden="true"
+                animate={
+                  prefersReduced
+                    ? undefined
+                    : { opacity: [1, 0.3, 1], scale: [1, 0.78, 1] }
+                }
+                transition={{
+                  repeat: Infinity,
+                  duration: 1.5,
+                  ease: 'easeInOut',
+                }}
+                className="inline-block h-3.5 w-3.5 rounded-full bg-[#e879f9] shadow-[0_0_24px_rgba(168,85,247,0.85)]"
+              />
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#0f0430]/70 ring-1 ring-[#c4b5fd]/16">
+
+            <h1 className="font-display text-3xl font-normal tracking-[-0.02em] text-[#f3eee6] sm:text-4xl">
+              Reading both of your rounds…
+            </h1>
+            <p className="mt-2 text-sm text-[#cdc5e8]">
+              Stage {Math.min(completedStages.length + 1, EVALUATION_STAGES.length)}{' '}
+              of {EVALUATION_STAGES.length} · {clampedPct}%
+            </p>
+
+            {/* Hairline Progress Bar */}
+            <div className="mt-6 h-[3px] w-full overflow-hidden rounded-full bg-[#f3eee6]/14">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#2f7bff] via-[#a855f7] to-[#e879f9] transition-all duration-500 ease-out"
+                className="h-full rounded-full bg-gradient-to-r from-[#2f7bff] via-[#a855f7] to-[#ef233c] transition-all duration-500 ease-out"
                 style={{ width: `${Math.max(4, clampedPct)}%` }}
               />
             </div>
-          </div>
 
-          {retryingMessage && (
-            <p className="mt-3 text-xs text-[#e879f9]/90">{retryingMessage}</p>
-          )}
+            {retryingMessage && (
+              <p className="mt-3 text-xs text-[#e879f9]">{retryingMessage}</p>
+            )}
 
-          {/* 7-Stage Checkpointed Checklist */}
-          <div className="mt-5 w-full space-y-2 text-left">
-            {EVALUATION_STAGES.map((stage) => {
-              const done =
-                status === 'completed' || completedSet.has(stage.key);
-              const active = !done && currentStage === stage.key;
-              return (
-                <div
-                  key={stage.key}
-                  className={`flex items-center gap-3 rounded-xl border px-4 py-2.5 text-sm transition-all ${
-                    active
-                      ? 'border-[#a855f7]/55 bg-[#9333ea]/24 text-white shadow-[0_0_24px_rgba(147,51,234,0.22)]'
-                      : done
-                        ? 'border-emerald-400/30 bg-emerald-400/[0.1] text-emerald-200'
-                        : 'border-[#c4b5fd]/12 bg-[#261062]/35 text-[#9589bd]'
-                  }`}
-                >
-                  <span className="font-mono-code w-4 text-center text-xs">
-                    {done ? '✓' : active ? '●' : '○'}
-                  </span>
-                  <span className="leading-snug">{stage.label}</span>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        <div className="glass-panel w-full rounded-2xl p-6 text-center">
-          <h2 className="font-display text-2xl font-semibold text-white">
-            Evaluation Paused
-          </h2>
-          <p className="mt-2 text-sm text-[#cdc5e8]">
-            {errorMessage ??
-              'An evaluation stage could not complete. Your completed stages are saved—retry to resume from the last checkpoint.'}
-          </p>
-          {completedStages.length > 0 && (
-            <p className="font-mono-code mt-2 text-[11px] text-[#9589bd]">
-              Checkpointed: {completedStages.length}/{EVALUATION_STAGES.length} stages saved
+            {/* Quiet 7-Stage Editorial Checklist */}
+            <ol className="mt-8 divide-y divide-[#f3eee6]/12 border-y border-[#f3eee6]/12 text-left">
+              {EVALUATION_STAGES.map((stage) => {
+                const done =
+                  status === 'completed' || completedSet.has(stage.key);
+                const active = !done && currentStage === stage.key;
+                return (
+                  <li
+                    key={stage.key}
+                    className={`flex items-center gap-3.5 py-2.5 text-sm transition-colors ${
+                      active
+                        ? 'text-[#f3eee6]'
+                        : done
+                          ? 'text-[#cdc5e8]'
+                          : 'text-[#9e93c4]/70'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono-code w-4 text-center text-xs ${
+                        done
+                          ? 'text-emerald-300'
+                          : active
+                            ? 'text-[#e879f9]'
+                            : 'text-[#9e93c4]/55'
+                      }`}
+                    >
+                      {done ? '✓' : active ? '●' : '○'}
+                    </span>
+                    <span className="leading-snug">{stage.label}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        ) : (
+          <div className="rounded border border-[#f3eee6]/20 bg-[#f3eee6]/[0.04] p-7 text-center">
+            <h2 className="font-display text-3xl font-normal text-[#f3eee6]">
+              Evaluation paused
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-[#cdc5e8]">
+              {errorMessage ??
+                'An evaluation stage could not complete. Your completed stages are safely checkpointed.'}
             </p>
-          )}
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="mt-5 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-[#1d0857] shadow-[0_0_24px_rgba(168,85,247,0.3)] hover:bg-[#f4f1fc] cursor-pointer"
-            >
-              Retry Evaluation
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+            {completedStages.length > 0 && (
+              <p className="font-mono-code mt-2 text-xs text-[#9e93c4]">
+                Saved checkpoint: {completedStages.length}/{EVALUATION_STAGES.length} stages
+              </p>
+            )}
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="btn-ivory mt-6 h-12 px-7 text-sm"
+              >
+                Retry evaluation
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </main>
   );
 };
