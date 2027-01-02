@@ -7,13 +7,16 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { computeLevelFromXp } from '../../../shared/config/scoring_config_v1.js';
-import type {
-  AchievementBadgeViewDTO,
-  ArgumentQualification,
-  DebateRound,
-  DebateStatus,
-  ExitReason,
-  ThinkingReportDTO,
+import {
+  isSupportedLocale,
+  SUPPORTED_LOCALES,
+  type AchievementBadgeViewDTO,
+  type ArgumentQualification,
+  type DebateRound,
+  type DebateStatus,
+  type ExitReason,
+  type Locale,
+  type ThinkingReportDTO,
 } from '../../../shared/types/domain.js';
 import { AllProvidersFailedError } from '../ai/fallbackProvider.js';
 import { CompatClientError } from '../ai/openaiCompatClient.js';
@@ -38,6 +41,11 @@ import {
   transitionDebate,
   type DebateStateSnapshot,
 } from '../engine/stateMachine.js';
+import {
+  assessDebateEvaluationReadiness,
+  assessRoundSubstance,
+  assessTurnSubstance,
+} from '../engine/substanceGate.js';
 import type { AuthContextVariables } from '../middleware/auth.js';
 import {
   createRateLimitMiddleware,
@@ -45,6 +53,7 @@ import {
 } from '../middleware/rateLimit.js';
 import {
   DebateEngineError,
+  MAX_USER_TURNS_PER_ROUND,
   resolveUserPositionForRound,
   runDebateTurn,
 } from '../pipeline/debateEngine.js';
@@ -60,6 +69,7 @@ import {
   type EvaluationStageOutputs,
 } from '../pipeline/evaluationPipeline.js';
 import {
+  applyTopicTranslation,
   toDebateViewDTO,
   toSafeThinkingReportDTO,
   toTurnViewDTO,
@@ -67,7 +77,26 @@ import {
 
 const createDebateSchema = z.object({
   topic_id: z.string().min(1),
+  locale: z.enum(SUPPORTED_LOCALES).optional(),
 });
+
+async function resolveLocalizedTopic(
+  repo: TafakkurRepository,
+  topic: TopicRecord,
+  locale: Locale | undefined,
+): Promise<TopicRecord> {
+  const effective: Locale = locale ?? 'en';
+  if (effective === 'en') return topic;
+  if (repo.getTopicTranslation) {
+    const tr = await repo.getTopicTranslation(topic.id, effective);
+    return applyTopicTranslation(topic, tr);
+  }
+  if (repo.listTopicTranslations) {
+    const map = await repo.listTopicTranslations(effective);
+    return applyTopicTranslation(topic, map.get(topic.id));
+  }
+  return topic;
+}
 
 const postTurnSchema = z.object({
   content: z.string().trim().min(1).max(3000),
@@ -76,8 +105,6 @@ const postTurnSchema = z.object({
 const finishRoundSchema = z.object({
   forceEarly: z.boolean().optional(),
 });
-
-const MAX_USER_TURNS_PER_ROUND = 6;
 
 function countWords(text: string): number {
   const trimmed = text.trim();
@@ -274,9 +301,19 @@ async function finalizeAndPersistEvaluation(params: {
     .filter((t) => t.speaker === 'user')
     .reduce((sum, t) => sum + t.word_count, 0);
 
+  // Never pollute thinking_profiles or award achievements for completely unscored/off-topic runs
+  const isUnscoredOffTopic =
+    bundle.evaluationRow.clarity_band === 0 &&
+    bundle.evaluationRow.evidence_band === 0 &&
+    bundle.evaluationRow.logic_band === 0 &&
+    bundle.evaluationRow.pushback_band === 0 &&
+    bundle.evaluationRow.steelman_band === 0 &&
+    bundle.evaluationRow.consistency_band === 0 &&
+    bundle.clientReport.xp_awarded === 0;
+
   let profilePatch: Partial<ThinkingProfileRecord> | null = null;
   let nextRhythmWeeksToPersist: number | null = null;
-  if (thinkingProfile && userTotalWords > 0) {
+  if (thinkingProfile && userTotalWords > 0 && !isUnscoredOffTopic) {
     const prevCount = thinkingProfile.completed_debates_count;
     const nextXp =
       thinkingProfile.total_xp + Math.max(0, bundle.clientReport.xp_awarded);
@@ -337,62 +374,6 @@ async function finalizeAndPersistEvaluation(params: {
     };
   }
 
-  const [unlockedNow, catalog, priorHistory] = await Promise.all([
-    repo.listUnlockedAchievements(userId),
-    repo.listAchievementCatalog(),
-    repo.listCompletedHistoryForAchievements(userId),
-  ]);
-
-  const cross = bundle.evaluationRow.cross_side_analysis_json as {
-    round1_strength_band?: typeof bundle.evaluationRow.clarity_band;
-    round2_strength_band?: typeof bundle.evaluationRow.clarity_band;
-    evidential_asymmetry_count?: number;
-  };
-  const currentHistoryEntry = {
-    debate_id: debate.id,
-    topic_category: topic.category,
-    completed_at: bundle.evaluationRow.report_json.created_at,
-    all_rounds_completed: Boolean(
-      debate.round1_exit_reason &&
-        debate.round2_exit_reason &&
-        debate.steelman_exit_reason,
-    ),
-    round1_readiness: debate.round1_readiness,
-    round2_readiness: debate.round2_readiness,
-    round1_strength_band: cross.round1_strength_band ?? 0,
-    round2_strength_band: cross.round2_strength_band ?? 0,
-    evidential_asymmetry_count: cross.evidential_asymmetry_count ?? 0,
-    overall_confidence: bundle.evaluationRow.overall_confidence,
-    bands: {
-      clarity: bundle.evaluationRow.clarity_band,
-      evidence: bundle.evaluationRow.evidence_band,
-      logic: bundle.evaluationRow.logic_band,
-      pushback: bundle.evaluationRow.pushback_band,
-      steelman: bundle.evaluationRow.steelman_band,
-      consistency: bundle.evaluationRow.consistency_band,
-    },
-    checklist_flags: bundle.evaluationRow.checklist_flags_json,
-    annotations: bundle.annotationRows.map((a) => ({
-      round: a.round,
-      qualification: a.qualification,
-      confidence: a.confidence,
-      has_fallacy: a.has_fallacy,
-      good_faith: a.good_faith,
-    })),
-  };
-  const combinedHistory = [
-    ...priorHistory.filter((h) => h.debate_id !== debate.id),
-    currentHistoryEntry,
-  ];
-
-  const candidates = evaluateAchievements({
-    history: combinedHistory,
-    already_unlocked: unlockedNow.map((a) => a.code),
-    current_rhythm_weeks:
-      nextRhythmWeeksToPersist ?? thinkingProfile?.current_rhythm_weeks ?? 0,
-  });
-
-  const catalogByCode = new Map(catalog.map((item) => [item.code, item]));
   const newBadges: AchievementBadgeViewDTO[] = [];
   const rowsToInsert: Array<{
     achievement_id: string;
@@ -401,21 +382,79 @@ async function finalizeAndPersistEvaluation(params: {
     evidence_debate_ids: readonly string[];
   }> = [];
 
-  for (const cand of candidates) {
-    const meta = catalogByCode.get(cand.code);
-    if (!meta) continue;
-    rowsToInsert.push({
-      achievement_id: meta.id,
+  if (!isUnscoredOffTopic) {
+    const [unlockedNow, catalog, priorHistory] = await Promise.all([
+      repo.listUnlockedAchievements(userId),
+      repo.listAchievementCatalog(),
+      repo.listCompletedHistoryForAchievements(userId),
+    ]);
+
+    const cross = bundle.evaluationRow.cross_side_analysis_json as {
+      round1_strength_band?: typeof bundle.evaluationRow.clarity_band;
+      round2_strength_band?: typeof bundle.evaluationRow.clarity_band;
+      evidential_asymmetry_count?: number;
+    };
+    const currentHistoryEntry = {
       debate_id: debate.id,
-      evaluation_id: bundle.evaluationRow.id,
-      evidence_debate_ids: cand.evidence_debate_ids,
+      topic_category: topic.category,
+      completed_at: bundle.evaluationRow.report_json.created_at,
+      all_rounds_completed: Boolean(
+        debate.round1_exit_reason &&
+          debate.round2_exit_reason &&
+          debate.steelman_exit_reason,
+      ),
+      round1_readiness: debate.round1_readiness,
+      round2_readiness: debate.round2_readiness,
+      round1_strength_band: cross.round1_strength_band ?? 0,
+      round2_strength_band: cross.round2_strength_band ?? 0,
+      evidential_asymmetry_count: cross.evidential_asymmetry_count ?? 0,
+      overall_confidence: bundle.evaluationRow.overall_confidence,
+      bands: {
+        clarity: bundle.evaluationRow.clarity_band,
+        evidence: bundle.evaluationRow.evidence_band,
+        logic: bundle.evaluationRow.logic_band,
+        pushback: bundle.evaluationRow.pushback_band,
+        steelman: bundle.evaluationRow.steelman_band,
+        consistency: bundle.evaluationRow.consistency_band,
+      },
+      checklist_flags: bundle.evaluationRow.checklist_flags_json,
+      annotations: bundle.annotationRows.map((a) => ({
+        round: a.round,
+        qualification: a.qualification,
+        confidence: a.confidence,
+        has_fallacy: a.has_fallacy,
+        good_faith: a.good_faith,
+      })),
+    };
+    const combinedHistory = [
+      ...priorHistory.filter((h) => h.debate_id !== debate.id),
+      currentHistoryEntry,
+    ];
+
+    const candidates = evaluateAchievements({
+      history: combinedHistory,
+      already_unlocked: unlockedNow.map((a) => a.code),
+      current_rhythm_weeks:
+        nextRhythmWeeksToPersist ?? thinkingProfile?.current_rhythm_weeks ?? 0,
     });
-    newBadges.push({
-      code: meta.code,
-      name: meta.name,
-      rarity: meta.rarity,
-      public_description: meta.public_description,
-    });
+
+    const catalogByCode = new Map(catalog.map((item) => [item.code, item]));
+    for (const cand of candidates) {
+      const meta = catalogByCode.get(cand.code);
+      if (!meta) continue;
+      rowsToInsert.push({
+        achievement_id: meta.id,
+        debate_id: debate.id,
+        evaluation_id: bundle.evaluationRow.id,
+        evidence_debate_ids: cand.evidence_debate_ids,
+      });
+      newBadges.push({
+        code: meta.code,
+        name: meta.name,
+        rarity: meta.rarity,
+        public_description: meta.public_description,
+      });
+    }
   }
 
   const shouldAdvance = debate.status === 'EVALUATING';
@@ -538,13 +577,21 @@ export function createDebatesRoutes(
       seed: `${userId}:${topic.id}`,
     });
 
+    const debateLocale: Locale = validated.data.locale ?? 'en';
     const debate = await repo.createDebate({
       userId,
       topicId: topic.id,
       assignedRound1Position: assigned,
+      locale: debateLocale,
     });
 
-    return c.json({ debate: toDebateViewDTO(debate, topic, []) }, 201);
+    const localizedTopic = await resolveLocalizedTopic(
+      repo,
+      topic,
+      debate.locale ?? debateLocale,
+    );
+
+    return c.json({ debate: toDebateViewDTO(debate, localizedTopic, []) }, 201);
   });
 
   // GET /api/debates
@@ -559,14 +606,27 @@ export function createDebatesRoutes(
       ? Math.max(0, Math.floor(offsetRaw))
       : 0;
 
+    const queryLocaleRaw = c.req.query('locale');
+    const requestedLocale: Locale | null = isSupportedLocale(queryLocaleRaw)
+      ? queryLocaleRaw
+      : null;
+
     const repo = deps.getRepo(c.env);
-    const [debates, activeTopics] = await Promise.all([
+    const [debates, activeTopics, translationsMap] = await Promise.all([
       repo.listUserDebates(userId, limit, offset),
       repo.listActiveTopics(),
+      requestedLocale && requestedLocale !== 'en' && repo.listTopicTranslations
+        ? repo.listTopicTranslations(requestedLocale)
+        : Promise.resolve(null),
     ]);
 
     const titleByTopicId = new Map<string, string>(
-      activeTopics.map((t) => [t.id, t.title]),
+      activeTopics.map((t) => [
+        t.id,
+        translationsMap
+          ? applyTopicTranslation(t, translationsMap.get(t.id)).title
+          : t.title,
+      ]),
     );
     const missingTopicIds = [
       ...new Set(
@@ -581,7 +641,10 @@ export function createDebatesRoutes(
       );
       for (const topic of resolved) {
         if (topic) {
-          titleByTopicId.set(topic.id, topic.title);
+          const localized = translationsMap
+            ? applyTopicTranslation(topic, translationsMap.get(topic.id))
+            : topic;
+          titleByTopicId.set(topic.id, localized.title);
         }
       }
     }
@@ -591,6 +654,7 @@ export function createDebatesRoutes(
         id: d.id,
         topic_id: d.topic_id,
         topic_title: titleByTopicId.get(d.topic_id) ?? null,
+        locale: d.locale ?? 'en',
         assigned_round1_position: d.assigned_round1_position,
         status: d.status,
         completed_at: d.completed_at,
@@ -627,7 +691,17 @@ export function createDebatesRoutes(
       );
     }
 
-    return c.json({ debate: toDebateViewDTO(debate, topic, turns) });
+    const queryLocaleRaw = c.req.query('locale');
+    const effectiveLocale: Locale = isSupportedLocale(queryLocaleRaw)
+      ? queryLocaleRaw
+      : (debate.locale ?? 'en');
+    const localizedTopic = await resolveLocalizedTopic(
+      repo,
+      topic,
+      effectiveLocale,
+    );
+
+    return c.json({ debate: toDebateViewDTO(debate, localizedTopic, turns) });
   });
 
   // DELETE /api/debates/:id
@@ -706,6 +780,22 @@ export function createDebatesRoutes(
       );
     }
 
+    // Layer 1 turn substance gate: reject filler, gibberish, or repeated-word spam BEFORE saving or calling AI
+    const turnSubstance = assessTurnSubstance(validated.data.content);
+    if (!turnSubstance.ok) {
+      return c.json(
+        {
+          error: {
+            code: 'INSUFFICIENT_ARGUMENT',
+            message:
+              turnSubstance.reason ??
+              'Please provide a substantive argument with a claim and reason.',
+          },
+        },
+        422,
+      );
+    }
+
     const repo = deps.getRepo(c.env);
     const debate = await repo.getDebateByIdForUser(debateId, userId);
     if (!debate) {
@@ -764,20 +854,28 @@ export function createDebatesRoutes(
       maxExternalRequests: 10,
     });
 
+    const debateLocale: Locale = debate.locale ?? 'en';
+    const localizedTopic = await resolveLocalizedTopic(
+      repo,
+      topic,
+      debateLocale,
+    );
+
     let aiOutcome;
     try {
       aiOutcome = await runDebateTurn({
         debate: toSnapshot(debate),
         topic: {
-          title: topic.title,
-          neutral_context: topic.neutral_context,
-          position_a_label: topic.position_a_label,
-          position_b_label: topic.position_b_label,
-          common_args_json: topic.common_args_json,
-          counterargs_json: topic.counterargs_json,
+          title: localizedTopic.title,
+          neutral_context: localizedTopic.neutral_context,
+          position_a_label: localizedTopic.position_a_label,
+          position_b_label: localizedTopic.position_b_label,
+          common_args_json: localizedTopic.common_args_json,
+          counterargs_json: localizedTopic.counterargs_json,
         },
         history: existingTurns,
         incomingUserMessage: validated.data.content,
+        locale: debateLocale,
         aiProvider,
       });
     } catch (err) {
@@ -929,11 +1027,29 @@ export function createDebatesRoutes(
         return c.json(
           {
             error: {
-              code: 'MISSING_USER_TURN',
-              message: `At least one user turn in ${debate.status} is required before finishing the round.`,
+              code: 'INSUFFICIENT_ARGUMENT',
+              message: `At least one substantive argument in ${debate.status.replace('_', ' ')} is required before moving on.`,
+              details: { round: debate.status },
             },
           },
-          409,
+          422,
+        );
+      }
+
+      // Layer 1 hard round substance gate (cannot be bypassed via forceEarly)
+      const roundSubstance = assessRoundSubstance(turns, debate.status);
+      if (!roundSubstance.ok) {
+        return c.json(
+          {
+            error: {
+              code: 'INSUFFICIENT_ARGUMENT',
+              message:
+                roundSubstance.reason ??
+                'This round does not contain a substantive argument yet.',
+              details: { round: debate.status },
+            },
+          },
+          422,
         );
       }
 
@@ -1141,7 +1257,8 @@ export function createDebatesRoutes(
       return c.json(buildEvaluationJobSnapshot(existingJob, null), 202);
     }
 
-    // 3. Load topic + turns and check SHA-256 evaluation_cache before creating a job
+    // 3. Load topic + turns and run Layer 2 deterministic pre-flight substance audit
+    //    BEFORE checking evaluation_cache, charging rate limits, or launching LLM stages.
     const [topic, turns] = await Promise.all([
       repo.getTopicById(debate.topic_id),
       repo.listTurnsForDebate(debate.id, userId),
@@ -1153,10 +1270,30 @@ export function createDebatesRoutes(
       );
     }
 
+    const evalReadiness = assessDebateEvaluationReadiness(turns);
+    if (!evalReadiness.ok) {
+      return c.json(
+        {
+          error: {
+            code: 'INSUFFICIENT_ARGUMENT',
+            message:
+              evalReadiness.message ??
+              'Not enough substantive argument provided across rounds to evaluate.',
+            details: {
+              missing_rounds: evalReadiness.missingRounds,
+              reasons: evalReadiness.reasons,
+            },
+          },
+        },
+        422,
+      );
+    }
+
     const prepared = await prepareEvaluationContext({
       debateId: debate.id,
       userId,
       topicId: topic.id,
+      locale: debate.locale ?? 'en',
       assignedRound1Position: debate.assigned_round1_position,
       turns,
       round1ExitReason: debate.round1_exit_reason,
@@ -1435,10 +1572,41 @@ export function createDebatesRoutes(
       );
     }
 
+    // Layer 2 guard inside /advance as well: never run LLM stages on empty/junk debates
+    const evalReadiness = assessDebateEvaluationReadiness(turns);
+    if (!evalReadiness.ok) {
+      const reasonMsg =
+        evalReadiness.message ??
+        'Not enough substantive argument provided across rounds to evaluate.';
+      await repo.failEvaluationJobStage({
+        jobId: job.id,
+        leaseToken,
+        stage,
+        errorCode: 'INSUFFICIENT_ARGUMENT',
+        errorMessage: reasonMsg,
+        permanent: true,
+        maxAttempts: EVAL_JOB_MAX_STAGE_ATTEMPTS,
+      });
+      return c.json(
+        {
+          error: {
+            code: 'INSUFFICIENT_ARGUMENT',
+            message: reasonMsg,
+            details: {
+              missing_rounds: evalReadiness.missingRounds,
+              reasons: evalReadiness.reasons,
+            },
+          },
+        },
+        422,
+      );
+    }
+
     const prepared = await prepareEvaluationContext({
       debateId: debate.id,
       userId,
       topicId: topic.id,
+      locale: debate.locale ?? 'en',
       assignedRound1Position: debate.assigned_round1_position,
       turns,
       round1ExitReason: debate.round1_exit_reason,
@@ -1452,6 +1620,12 @@ export function createDebatesRoutes(
     });
     const evaluationId = crypto.randomUUID();
 
+    const localizedTopic = await resolveLocalizedTopic(
+      repo,
+      topic,
+      debate.locale ?? 'en',
+    );
+
     let stageResult;
     try {
       stageResult = await runSingleEvaluationStage({
@@ -1460,13 +1634,13 @@ export function createDebatesRoutes(
         debateId: debate.id,
         userId,
         topic: {
-          title: topic.title,
-          neutral_context: topic.neutral_context,
-          position_a_label: topic.position_a_label,
-          position_b_label: topic.position_b_label,
-          common_args_json: topic.common_args_json,
-          counterargs_json: topic.counterargs_json,
-          eval_guidance_json: topic.eval_guidance_json,
+          title: localizedTopic.title,
+          neutral_context: localizedTopic.neutral_context,
+          position_a_label: localizedTopic.position_a_label,
+          position_b_label: localizedTopic.position_b_label,
+          common_args_json: localizedTopic.common_args_json,
+          counterargs_json: localizedTopic.counterargs_json,
+          eval_guidance_json: localizedTopic.eval_guidance_json,
         },
         assignedRound1Position: debate.assigned_round1_position,
         round1ExitReason: debate.round1_exit_reason,
@@ -1570,9 +1744,22 @@ export function createDebatesRoutes(
       stageOutputs: allOutputs,
       primaryProvider,
       primaryModel,
+      topic: localizedTopic,
     });
 
-    await repo.getEvaluationCacheAdapter().set(prepared.inputHash, bundle);
+    const isUnscoredOffTopic =
+      bundle.evaluationRow.clarity_band === 0 &&
+      bundle.evaluationRow.evidence_band === 0 &&
+      bundle.evaluationRow.logic_band === 0 &&
+      bundle.evaluationRow.pushback_band === 0 &&
+      bundle.evaluationRow.steelman_band === 0 &&
+      bundle.evaluationRow.consistency_band === 0 &&
+      bundle.clientReport.xp_awarded === 0;
+
+    // Never poison evaluation_cache with completely off-topic / unscored submissions
+    if (!isUnscoredOffTopic) {
+      await repo.getEvaluationCacheAdapter().set(prepared.inputHash, bundle);
+    }
 
     const finalized = await finalizeAndPersistEvaluation({
       repo,

@@ -6,6 +6,7 @@
 // =============================================================================
 
 import React from 'react';
+import { useI18n } from '../i18n/I18nProvider.js';
 
 export type VisualQualificationCode =
   | 'tricky'
@@ -18,21 +19,37 @@ export type VisualQualificationCode =
   | 'miss'
   | 'blunder';
 
+export const QUALIFICATION_BAR_COLORS: Readonly<
+  Record<VisualQualificationCode, string>
+> = {
+  tricky: '#e879f9',
+  brilliant: '#22d3ee',
+  best: '#34d399',
+  good: '#86efac',
+  textbook: '#2f7bff',
+  inaccuracy: '#fbbf24',
+  mistake: '#fb923c',
+  miss: '#94a3b8',
+  blunder: '#ef233c',
+};
+
 const STYLE_MAP: Record<
   VisualQualificationCode,
-  { symbol: string; label: string; classes: string }
+  { symbol: string; label: string; classes: string; lgGlow?: string }
 > = {
   tricky: {
     symbol: '!*',
     label: 'Tricky',
     classes:
       'qual-shimmer-tricky border-[#e879f9]/60 text-fuchsia-100 shadow-[0_0_20px_rgba(192,38,211,0.34)]',
+    lgGlow: 'shadow-[0_0_28px_rgba(192,38,211,0.42)]',
   },
   brilliant: {
     symbol: '!!',
     label: 'Brilliant',
     classes:
       'qual-shimmer-brilliant border-cyan-300/55 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.28)]',
+    lgGlow: 'shadow-[0_0_26px_rgba(34,211,238,0.36)]',
   },
   best: {
     symbol: 'B',
@@ -76,7 +93,7 @@ export interface QualificationBadgeProps {
   qualification: VisualQualificationCode;
   showLabel?: boolean;
   count?: number;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
 }
 
 export const QualificationBadge: React.FC<QualificationBadgeProps> = ({
@@ -85,19 +102,35 @@ export const QualificationBadge: React.FC<QualificationBadgeProps> = ({
   count,
   size = 'md',
 }) => {
+  const { t } = useI18n();
   const meta = STYLE_MAP[qualification];
+  const label = t.qualifications[qualification] ?? meta.label;
+
+  const sizeClass =
+    size === 'sm'
+      ? 'gap-1.5 px-2 py-0.5 text-xs'
+      : size === 'lg'
+        ? `gap-2.5 px-4 py-2.5 text-[14px] sm:px-5 sm:py-3 sm:text-[15px] ${meta.lgGlow ?? ''}`
+        : 'gap-1.5 px-3 py-1 text-xs';
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border font-medium ${
-        size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-xs'
-      } ${meta.classes}`}
+      className={`inline-flex items-center rounded-full border font-medium ${sizeClass} ${meta.classes}`}
     >
       <span className="font-mono-code font-semibold tracking-tight">
         {meta.symbol}
       </span>
-      {showLabel && <span>{meta.label}</span>}
+      {showLabel && <span>{label}</span>}
       {count !== undefined && (
-        <span className="font-mono-code ml-0.5 opacity-80">×{count}</span>
+        <span
+          className={`font-mono-code tabular-nums ${
+            size === 'lg'
+              ? 'ml-0.5 text-[15px] font-bold sm:text-[16px]'
+              : 'ml-0.5 opacity-80'
+          }`}
+        >
+          ×{count}
+        </span>
       )}
     </span>
   );

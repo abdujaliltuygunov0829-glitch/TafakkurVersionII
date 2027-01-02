@@ -48,10 +48,12 @@ export function getUtcDateKey(now = new Date()): string {
 // Shared per-isolate caches for static seeded catalog data only
 export const dailyTopicIsolateCache = new IsolateTtlCache<unknown>();
 export const activeTopicsIsolateCache = new IsolateTtlCache<unknown>();
+export const topicTranslationsIsolateCache = new IsolateTtlCache<unknown>();
 export const achievementCatalogIsolateCache = new IsolateTtlCache<unknown>();
 
 export function clearWorkerIsolateCaches(): void {
   dailyTopicIsolateCache.clear();
   activeTopicsIsolateCache.clear();
+  topicTranslationsIsolateCache.clear();
   achievementCatalogIsolateCache.clear();
 }

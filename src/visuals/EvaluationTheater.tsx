@@ -1,44 +1,23 @@
 // =============================================================================
 // src/visuals/EvaluationTheater.tsx
 // Calm editorial 7-stage checkpointed evaluation progress visualizer on the
-// Hollow Purple synthesis canvas. Preserves full backend stage tracking,
-// retry/backoff notices, and manual Retry Evaluation recovery.
-// Strictly isolated from API/domain layers; respects prefers-reduced-motion.
+// Hollow Purple synthesis canvas. Preserves waiting-phase evaluation video,
+// backend stage tracking, retry/backoff notices, and manual Retry recovery.
 // =============================================================================
 
-import { motion, useReducedMotion } from 'motion/react';
-import React from 'react';
+import { useReducedMotion } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n/I18nProvider.js';
 import { TafakkurLogo } from './TafakkurLogo.js';
 
-const EVALUATION_STAGES = [
-  {
-    key: 'claim_extraction',
-    label: 'Extracting core claims across Round 1, Round 2, and Steelman',
-  },
-  {
-    key: 'eval_logic',
-    label: 'Auditing logical structure and move qualifications',
-  },
-  {
-    key: 'eval_evidence',
-    label: 'Checking evidence, mechanisms, and claim grounding',
-  },
-  {
-    key: 'eval_pushback',
-    label: 'Measuring direct engagement with opponent pushback',
-  },
-  {
-    key: 'eval_perspective',
-    label: 'Evaluating Steelman depth, charity, and fidelity',
-  },
-  {
-    key: 'cross_side',
-    label: 'Comparing consistency and standards across both sides',
-  },
-  {
-    key: 'reflection_writer',
-    label: 'Writing your qualitative Thinking Report',
-  },
+const EVALUATION_STAGE_KEYS = [
+  'claim_extraction',
+  'eval_logic',
+  'eval_evidence',
+  'eval_pushback',
+  'eval_perspective',
+  'cross_side',
+  'reflection_writer',
 ] as const;
 
 export interface EvaluationTheaterProps {
@@ -61,8 +40,24 @@ export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
   onRetry,
 }) => {
   const prefersReduced = useReducedMotion();
+  const { t } = useI18n();
+  const [videoFailed, setVideoFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const isFailed = status === 'failed' || Boolean(errorMessage);
+  const showVideo = !isFailed && !prefersReduced && !videoFailed;
+
+  useEffect(() => {
+    if (!showVideo) return;
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = true;
+    void el.play().catch(() => {
+      // Autoplay may be blocked by strict browser policies; keep layout calm
+    });
+  }, [showVideo]);
+
   const completedSet = new Set(completedStages);
+  const totalStages = EVALUATION_STAGE_KEYS.length;
   const clampedPct = Math.max(
     0,
     Math.min(
@@ -70,43 +65,62 @@ export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
       Math.round(
         progressPct > 0
           ? progressPct
-          : (completedStages.length / EVALUATION_STAGES.length) * 100,
+          : (completedStages.length / totalStages) * 100,
       ),
     ),
   );
 
   return (
     <main className="editorial-canvas steelman-side">
-      <div className="mx-auto flex min-h-[100svh] max-w-xl flex-col justify-center px-6 py-16 text-center">
-        <div className="mb-8 flex justify-center">
-          <TafakkurLogo mode="steelman" size="sm" />
-        </div>
-
+      <div className="mx-auto flex min-h-[100svh] max-w-xl flex-col justify-center px-6 py-12 text-center sm:py-16">
         {!isFailed ? (
           <>
-            <div className="mb-6 flex justify-center">
-              <motion.span
-                aria-hidden="true"
-                animate={
-                  prefersReduced
-                    ? undefined
-                    : { opacity: [1, 0.3, 1], scale: [1, 0.78, 1] }
-                }
-                transition={{
-                  repeat: Infinity,
-                  duration: 1.5,
-                  ease: 'easeInOut',
+            {showVideo ? (
+              <div
+                className="mx-auto mb-5 aspect-video w-full max-w-[400px] overflow-hidden"
+                style={{
+                  maskImage:
+                    'radial-gradient(ellipse 78% 74% at center, black 56%, transparent 100%)',
+                  WebkitMaskImage:
+                    'radial-gradient(ellipse 78% 74% at center, black 56%, transparent 100%)',
                 }}
-                className="inline-block h-3.5 w-3.5 rounded-full bg-[#e879f9] shadow-[0_0_24px_rgba(168,85,247,0.85)]"
-              />
-            </div>
+              >
+                <video
+                  ref={videoRef}
+                  src="/evaluation-loading.mp4"
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="auto"
+                  aria-hidden="true"
+                  onError={() => setVideoFailed(true)}
+                  className="pointer-events-none h-full w-full select-none object-contain"
+                />
+              </div>
+            ) : (
+              <>
+                <div className="mb-6 flex justify-center">
+                  <TafakkurLogo mode="steelman" size="sm" />
+                </div>
+                <div className="mb-5 flex justify-center">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-3 w-3 rounded-full bg-[#e879f9] shadow-[0_0_20px_rgba(168,85,247,0.75)]"
+                  />
+                </div>
+              </>
+            )}
 
             <h1 className="font-display text-3xl font-normal tracking-[-0.02em] text-[#f3eee6] sm:text-4xl">
-              Reading both of your rounds…
+              {t.evaluationTheater.readingRounds}
             </h1>
             <p className="mt-2 text-sm text-[#cdc5e8]">
-              Stage {Math.min(completedStages.length + 1, EVALUATION_STAGES.length)}{' '}
-              of {EVALUATION_STAGES.length} · {clampedPct}%
+              {t.evaluationTheater.stageOf(
+                Math.min(completedStages.length + 1, totalStages),
+                totalStages,
+                clampedPct,
+              )}
             </p>
 
             {/* Hairline Progress Bar */}
@@ -123,13 +137,12 @@ export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
 
             {/* Quiet 7-Stage Editorial Checklist */}
             <ol className="mt-8 divide-y divide-[#f3eee6]/12 border-y border-[#f3eee6]/12 text-left">
-              {EVALUATION_STAGES.map((stage) => {
-                const done =
-                  status === 'completed' || completedSet.has(stage.key);
-                const active = !done && currentStage === stage.key;
+              {EVALUATION_STAGE_KEYS.map((key) => {
+                const done = status === 'completed' || completedSet.has(key);
+                const active = !done && currentStage === key;
                 return (
                   <li
-                    key={stage.key}
+                    key={key}
                     className={`flex items-center gap-3.5 py-2.5 text-sm transition-colors ${
                       active
                         ? 'text-[#f3eee6]'
@@ -149,36 +162,45 @@ export const EvaluationTheater: React.FC<EvaluationTheaterProps> = ({
                     >
                       {done ? '✓' : active ? '●' : '○'}
                     </span>
-                    <span className="leading-snug">{stage.label}</span>
+                    <span className="leading-snug">
+                      {t.evaluationTheater.stages[key]}
+                    </span>
                   </li>
                 );
               })}
             </ol>
           </>
         ) : (
-          <div className="rounded border border-[#f3eee6]/20 bg-[#f3eee6]/[0.04] p-7 text-center">
-            <h2 className="font-display text-3xl font-normal text-[#f3eee6]">
-              Evaluation paused
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-[#cdc5e8]">
-              {errorMessage ??
-                'An evaluation stage could not complete. Your completed stages are safely checkpointed.'}
-            </p>
-            {completedStages.length > 0 && (
-              <p className="font-mono-code mt-2 text-xs text-[#9e93c4]">
-                Saved checkpoint: {completedStages.length}/{EVALUATION_STAGES.length} stages
+          <>
+            <div className="mb-8 flex justify-center">
+              <TafakkurLogo mode="steelman" size="sm" />
+            </div>
+            <div className="rounded-[16px] border border-[#f3eee6]/20 bg-[#f3eee6]/[0.04] p-7 text-center">
+              <h2 className="font-display text-3xl font-normal text-[#f3eee6]">
+                {t.evaluationTheater.pausedTitle}
+              </h2>
+              <p className="mt-3 text-sm leading-relaxed text-[#cdc5e8]">
+                {errorMessage ?? t.evaluationTheater.pausedFallback}
               </p>
-            )}
-            {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="btn-ivory mt-6 h-12 px-7 text-sm"
-              >
-                Retry evaluation
-              </button>
-            )}
-          </div>
+              {completedStages.length > 0 && (
+                <p className="font-mono-code mt-2 text-xs text-[#9e93c4]">
+                  {t.evaluationTheater.savedCheckpoint(
+                    completedStages.length,
+                    totalStages,
+                  )}
+                </p>
+              )}
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="btn-ivory mt-6 h-12 px-7 text-sm"
+                >
+                  {t.evaluationTheater.retryEvaluation}
+                </button>
+              )}
+            </div>
+          </>
         )}
       </div>
     </main>

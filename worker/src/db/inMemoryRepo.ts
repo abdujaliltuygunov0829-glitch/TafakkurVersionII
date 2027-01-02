@@ -7,6 +7,7 @@
 
 import type {
   DebatePosition,
+  Locale,
   SkillBand,
 } from '../../../shared/types/domain.js';
 import type { AIUsageLogRecord } from '../ai/types.js';
@@ -32,6 +33,7 @@ import {
   type TafakkurRepository,
   type ThinkingProfileRecord,
   type TopicRecord,
+  type TopicTranslationRecord,
   type TurnRecord,
   type UnlockedAchievementView,
   type UserProfileRecord,
@@ -59,6 +61,10 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
   private readonly profiles = new Map<string, UserProfileRecord>();
   private readonly thinkingProfiles = new Map<string, ThinkingProfileRecord>();
   private readonly topics = new Map<string, TopicRecord>();
+  private readonly topicTranslations = new Map<
+    Locale,
+    Map<string, TopicTranslationRecord>
+  >();
   private readonly achievementsCatalog: readonly AchievementCatalogItem[] =
     SEED_ACHIEVEMENTS;
   private readonly debates = new Map<string, DebateRecord>();
@@ -96,6 +102,7 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
         handle: 'local_thinker',
         training_rhythm_target: 3,
         timezone: 'UTC',
+        locale: 'en',
         onboarding_completed: true,
         created_at: now,
         updated_at: now,
@@ -148,6 +155,7 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
       readonly handle?: string;
       readonly timezone?: string;
       readonly weekly_goal?: number;
+      readonly locale?: Locale;
     },
   ): Promise<UserProfileRecord | null> {
     const existing = await this.getUserProfile(userId);
@@ -167,6 +175,7 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
       timezone: patch.timezone ?? existing.timezone,
       training_rhythm_target:
         patch.weekly_goal ?? existing.training_rhythm_target,
+      locale: patch.locale ?? existing.locale ?? 'en',
       updated_at: new Date().toISOString(),
     };
     this.profiles.set(userId, updated);
@@ -248,6 +257,30 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
     return this.topics.get(topicId) ?? null;
   }
 
+  setTopicTranslation(record: TopicTranslationRecord): void {
+    let byTopic = this.topicTranslations.get(record.locale);
+    if (!byTopic) {
+      byTopic = new Map();
+      this.topicTranslations.set(record.locale, byTopic);
+    }
+    byTopic.set(record.topic_id, record);
+  }
+
+  async listTopicTranslations(
+    locale: Locale,
+  ): Promise<ReadonlyMap<string, TopicTranslationRecord>> {
+    if (locale === 'en') return new Map();
+    return this.topicTranslations.get(locale) ?? new Map();
+  }
+
+  async getTopicTranslation(
+    topicId: string,
+    locale: Locale,
+  ): Promise<TopicTranslationRecord | null> {
+    if (locale === 'en') return null;
+    return this.topicTranslations.get(locale)?.get(topicId) ?? null;
+  }
+
   async getUserPositionHistoryCounts(
     userId: string,
   ): Promise<Readonly<Record<DebatePosition, number>>> {
@@ -265,6 +298,7 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
     readonly userId: string;
     readonly topicId: string;
     readonly assignedRound1Position: DebatePosition;
+    readonly locale?: Locale;
   }): Promise<DebateRecord> {
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
@@ -274,6 +308,7 @@ export class InMemoryTafakkurRepository implements TafakkurRepository {
       topic_id: input.topicId,
       assigned_round1_position: input.assignedRound1Position,
       status: 'INTRO',
+      locale: input.locale ?? 'en',
       round1_exit_reason: null,
       round2_exit_reason: null,
       steelman_exit_reason: null,

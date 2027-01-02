@@ -4,6 +4,16 @@
 // All unions match `supabase/migrations/001_init.sql` enums verbatim.
 // =============================================================================
 
+export const SUPPORTED_LOCALES = ['en', 'uz-Latn', 'uz-Cyrl'] as const;
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
+
+export function isSupportedLocale(value: unknown): value is Locale {
+  return (
+    typeof value === 'string' &&
+    (SUPPORTED_LOCALES as readonly string[]).includes(value)
+  );
+}
+
 export const DEBATE_STATUSES = [
   'INTRO',
   'ROUND_1',

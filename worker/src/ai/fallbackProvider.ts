@@ -658,6 +658,7 @@ export class FallbackAIProvider implements AIProvider {
               const remainingForQuestionRetry = getRemainingWallMs();
               if (
                 stage === 'debate_turn' &&
+                !context?.is_closing_turn &&
                 !questionRetried &&
                 !correctiveAttempted &&
                 !(parsed.data as DebateTurnOutput).opponent_reply.includes('?') &&
@@ -883,6 +884,7 @@ export class FallbackAIProvider implements AIProvider {
         ...input.context,
         validTurnCodes: input.context?.validTurnCodes ?? validCodes,
         lastUserText: input.incoming_user_message,
+        is_closing_turn: input.is_closing_turn,
       },
     );
   }

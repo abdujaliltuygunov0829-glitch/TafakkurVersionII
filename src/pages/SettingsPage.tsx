@@ -1,22 +1,37 @@
 // =============================================================================
 // src/pages/SettingsPage.tsx — Editorial Settings & Privacy (/settings)
-// Real backend preferences (PATCH /api/me/preferences), protected Writing Desk
-// & Sound preferences (Typewriter/Standard, sound profile, volume), JSON data
-// export (GET /api/me/export), Sign Out, and confirmed Account Deletion.
+// Language selector (`English`, `Oʻzbek (lotin)`), spatial Back morph to
+// /profile, real backend preferences, protected Writing Desk preferences,
+// JSON export, Sign Out, and button-anchored OriginMenu Account Deletion.
 // =============================================================================
 
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Download,
   LogOut,
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Button, Modal } from '../components/ui/primitives.js';
+import { useLocation } from 'react-router-dom';
+import {
+  ARGUMENT_QUALIFICATIONS,
+  SKILL_DIMENSIONS,
+  type SkillBand,
+} from '../../shared/types/domain.js';
+import { OriginMenu, useSpatialNav } from '../components/SpatialMotion.js';
+import { Button } from '../components/ui/primitives.js';
+import { useI18n } from '../i18n/I18nProvider.js';
+import { PUBLIC_LOCALES } from '../i18n/types.js';
 import { apiClient, apiSwrCache, isAbortError } from '../lib/api/client.js';
 import type { MeResponse } from '../lib/api/types.js';
+import { SKILL_BAND_PILL_CLASSES } from '../lib/formatScore.js';
+import { PILL_TRANSITION, SPATIAL_DURATIONS } from '../lib/spatialNav.js';
+import { QualificationBadge } from '../visuals/QualificationBadge.js';
 import {
   loadComposerPrefs,
   saveComposerMode,
@@ -36,8 +51,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onAccountDeleted,
   onSignOut,
 }) => {
-  const navigate = useNavigate();
+  const { locale, setLocale, t } = useI18n();
+  const location = useLocation();
+  const { navigateBackToCard } = useSpatialNav();
+  const prefersReduced = useReducedMotion();
   const cachedMe = apiSwrCache.peek<MeResponse>('me');
+
+  const [scoringGuideOpen, setScoringGuideOpen] = useState<boolean>(
+    () => location.hash === '#scoring-guide',
+  );
+  const scoringGuideRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (location.hash !== '#scoring-guide') return;
+    setScoringGuideOpen(true);
+    const raf = window.requestAnimationFrame(() => {
+      scoringGuideRef.current?.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [location.hash, prefersReduced]);
 
   const [handle, setHandle] = useState(() => cachedMe?.data.profile.handle ?? '');
   const [timezone, setTimezone] = useState(
@@ -54,6 +89,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [composerPrefs, setComposerPrefs] = useState(loadComposerPrefs);
+  const deleteBtnRef = useRef<HTMLButtonElement | null>(null);
   const loadRunRef = useRef(0);
 
   const loadPrefs = useCallback(async (signal?: AbortSignal) => {
@@ -108,12 +144,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         handle: handle.trim() || undefined,
         timezone: timezone.trim() || 'UTC',
         weekly_goal: clampedGoal,
+        locale,
       });
-      setPrefMessage('Preferences saved.');
+      setPrefMessage(t.settings.prefsSaved);
       await apiClient.getMe({ forceRefresh: true });
     } catch (err) {
       setPrefError(
-        err instanceof Error ? err.message : 'Unable to save preferences.',
+        err instanceof Error ? err.message : t.settings.prefsSaveError,
       );
     } finally {
       setSavingPrefs(false);
@@ -136,7 +173,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       URL.revokeObjectURL(url);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to export your data.',
+        err instanceof Error ? err.message : t.settings.exportError,
       );
     } finally {
       setExporting(false);
@@ -152,11 +189,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onAccountDeleted();
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to delete account.',
+        err instanceof Error ? err.message : t.settings.deleteError,
       );
     } finally {
       setDeleting(false);
     }
+  };
+
+  const pillTransition = prefersReduced
+    ? { duration: SPATIAL_DURATIONS.reducedSec }
+    : PILL_TRANSITION;
+
+  const soundLabels: Record<TypewriterSoundProfile, string> = {
+    classic: t.settings.soundClassic,
+    soft: t.settings.soundSoft,
+    muted: t.settings.soundMuted,
   };
 
   return (
@@ -164,32 +211,99 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <header className="pb-4">
         <button
           type="button"
-          onClick={() => navigate('/profile')}
+          onClick={() =>
+            navigateBackToCard('/profile', {
+              spatialId: 'profile-settings-trigger',
+              title: t.settings.title,
+            })
+          }
           className="inline-flex items-center gap-1 py-2 text-sm text-[#cdc5e8] transition hover:text-[#f3eee6] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f3eee6]"
         >
           <ChevronLeft size={20} strokeWidth={1.6} />
-          <span>Profile</span>
+          <span>{t.settings.backToProfile}</span>
         </button>
         <h1 className="font-display mt-3 text-4xl font-normal tracking-[-0.02em] text-[#f3eee6] sm:text-5xl">
-          Settings
+          {t.settings.title}
         </h1>
       </header>
 
-      {/* Section 1: Account Preferences */}
+      {/* Section 0: Language & Script */}
       <section className="mt-8 border-t border-[#f3eee6]/16 pt-6">
-        <p className="text-sm text-[#9e93c4]">Training preferences</p>
+        <p className="text-sm text-[#9e93c4]">{t.settings.languageSection}</p>
+        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#cdc5e8]">
+          {t.settings.languageDescription}
+        </p>
+
+        <div
+          className="mt-4 grid max-w-xl gap-3 sm:grid-cols-2"
+          role="radiogroup"
+          aria-label={t.settings.languageSection}
+        >
+          {PUBLIC_LOCALES.map((loc) => {
+            const selected = locale === loc;
+            return (
+              <button
+                key={loc}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setLocale(loc)}
+                className={`relative flex items-center justify-between gap-3 rounded-[10px] border px-4 py-3.5 text-left transition cursor-pointer ${
+                  selected
+                    ? 'border-[#f3eee6] text-[#f3eee6]'
+                    : 'border-[#f3eee6]/18 text-[#cdc5e8] hover:border-[#f3eee6]/40'
+                }`}
+              >
+                {selected && (
+                  <motion.span
+                    layoutId="settings-language-card-bg"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-[9px] bg-[#f3eee6]/10"
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="relative z-10 min-w-0">
+                  <div className="text-sm font-medium text-[#f3eee6]">
+                    {t.app.localeNames[loc]}
+                  </div>
+                  <div className="mt-0.5 text-xs text-[#9e93c4]">
+                    {t.app.localeDescriptions[loc]}
+                  </div>
+                </div>
+                <div className="relative z-10 flex items-center gap-2 shrink-0">
+                  <span className="font-mono-code text-[11px] text-[#9e93c4]">
+                    {t.app.localeShort[loc]}
+                  </span>
+                  {selected && <Check className="h-4 w-4 text-[#e879f9]" />}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="mt-3 max-w-md text-[11px] leading-relaxed text-[#9e93c4]">
+          {t.settings.revisedAlphabetNote}
+        </p>
+      </section>
+
+      {/* Section 1: Account Preferences */}
+      <section className="mt-10 border-t border-[#f3eee6]/16 pt-6">
+        <p className="text-sm text-[#9e93c4]">{t.settings.trainingPrefs}</p>
         <form onSubmit={handleSavePrefs} className="mt-5 max-w-md space-y-4">
           <div>
-            <label htmlFor="pref-handle" className="block text-xs text-[#cdc5e8]">
-              Handle
+            <label
+              htmlFor="pref-handle"
+              className="block text-xs text-[#cdc5e8]"
+            >
+              {t.settings.handleLabel}
             </label>
             <input
               id="pref-handle"
               type="text"
               value={handle}
               onChange={(e) => setHandle(e.target.value)}
-              placeholder="your_handle"
-              className="mt-1.5 w-full rounded border border-[#f3eee6]/22 bg-[#f3eee6]/[0.06] px-3.5 py-2.5 text-sm text-[#f3eee6] placeholder:text-[#9e93c4]/70 focus:border-[#f3eee6] focus:outline-none"
+              placeholder={t.settings.handlePlaceholder}
+              className="mt-1.5 w-full rounded-[8px] border border-[#f3eee6]/22 bg-[#f3eee6]/[0.06] px-3.5 py-2.5 text-sm text-[#f3eee6] placeholder:text-[#9e93c4]/70 focus:border-[#f3eee6] focus:outline-none"
             />
           </div>
 
@@ -198,20 +312,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               htmlFor="pref-timezone"
               className="block text-xs text-[#cdc5e8]"
             >
-              Timezone
+              {t.settings.timezoneLabel}
             </label>
             <input
               id="pref-timezone"
               type="text"
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              className="mt-1.5 w-full rounded border border-[#f3eee6]/22 bg-[#f3eee6]/[0.06] px-3.5 py-2.5 text-sm text-[#f3eee6] focus:border-[#f3eee6] focus:outline-none"
+              className="mt-1.5 w-full rounded-[8px] border border-[#f3eee6]/22 bg-[#f3eee6]/[0.06] px-3.5 py-2.5 text-sm text-[#f3eee6] focus:border-[#f3eee6] focus:outline-none"
             />
           </div>
 
           <div>
             <label htmlFor="pref-goal" className="block text-xs text-[#cdc5e8]">
-              Weekly training rhythm goal (1–7 sessions)
+              {t.settings.weeklyGoalLabel}
             </label>
             <input
               id="pref-goal"
@@ -220,45 +334,54 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               max={7}
               value={weeklyGoal}
               onChange={(e) => setWeeklyGoal(Number(e.target.value))}
-              className="mt-1.5 w-28 rounded border border-[#f3eee6]/22 bg-[#f3eee6]/[0.06] px-3.5 py-2.5 text-sm text-[#f3eee6] focus:border-[#f3eee6] focus:outline-none"
+              className="mt-1.5 w-28 rounded-[8px] border border-[#f3eee6]/22 bg-[#f3eee6]/[0.06] px-3.5 py-2.5 text-sm text-[#f3eee6] focus:border-[#f3eee6] focus:outline-none"
             />
           </div>
 
           {prefMessage && (
             <p className="text-xs text-emerald-200">{prefMessage}</p>
           )}
-          {prefError && (
-            <p className="text-xs text-[#fb7185]">{prefError}</p>
-          )}
+          {prefError && <p className="text-xs text-[#fb7185]">{prefError}</p>}
 
           <button
             type="submit"
             disabled={savingPrefs}
             className="btn-ivory h-11 px-6 text-sm"
           >
-            {savingPrefs ? 'Saving…' : 'Save preferences'}
+            {savingPrefs ? t.settings.saving : t.settings.savePrefs}
           </button>
         </form>
       </section>
 
       {/* Section 2: Writing Desk & Mechanical Sound (Protected Prefs) */}
       <section className="mt-10 border-t border-[#f3eee6]/16 pt-6">
-        <p className="text-sm text-[#9e93c4]">Writing desk &amp; sound</p>
+        <p className="text-sm text-[#9e93c4]">{t.settings.writingDeskSection}</p>
         <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#cdc5e8]">
-          Choose your default composer in the debate arena. You can always
-          switch mid-argument without losing your draft.
+          {t.settings.writingDeskDesc}
         </p>
 
         <div className="mt-5 max-w-md space-y-5">
           <div>
             <div className="mb-2 text-xs text-[#cdc5e8]">
-              Default composer mode
+              {t.settings.defaultComposerLabel}
             </div>
-            <div className="grid gap-2.5" role="radiogroup" aria-label="Default composer mode">
+            <div
+              className="grid gap-2.5"
+              role="radiogroup"
+              aria-label={t.settings.defaultComposerLabel}
+            >
               {(
                 [
-                  ['typewriter', 'Typewriter (Signature)', 'Moving archival paper desk with physical-modeling sound'],
-                  ['standard', 'Standard (Clean)', 'Fast, minimal native textarea with zero audio'],
+                  [
+                    'typewriter',
+                    t.settings.composerTypewriterTitle,
+                    t.settings.composerTypewriterDesc,
+                  ],
+                  [
+                    'standard',
+                    t.settings.composerStandardTitle,
+                    t.settings.composerStandardDesc,
+                  ],
                 ] as const
               ).map(([modeId, title, desc]) => {
                 const selected = composerPrefs.mode === modeId;
@@ -269,7 +392,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     role="radio"
                     aria-checked={selected}
                     onClick={() => handleComposerModePref(modeId)}
-                    className={`rounded border px-4 py-3.5 text-left transition cursor-pointer ${
+                    className={`rounded-[10px] border px-4 py-3.5 text-left transition cursor-pointer ${
                       selected
                         ? 'border-[#f3eee6] bg-[#f3eee6]/10'
                         : 'border-[#f3eee6]/18 hover:border-[#f3eee6]/40'
@@ -287,12 +410,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <div>
             <div className="mb-2 text-xs text-[#cdc5e8]">
-              Typewriter sound profile
+              {t.settings.soundProfileLabel}
             </div>
             <div
               className="grid grid-cols-3 gap-2"
               role="radiogroup"
-              aria-label="Typewriter sound profile"
+              aria-label={t.settings.soundProfileLabel}
             >
               {(['classic', 'soft', 'muted'] as const).map((prof) => {
                 const selected = composerPrefs.soundProfile === prof;
@@ -303,13 +426,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     role="radio"
                     aria-checked={selected}
                     onClick={() => handleSoundProfilePref(prof)}
-                    className={`rounded border py-2.5 text-xs font-medium capitalize transition cursor-pointer ${
+                    className={`rounded-[8px] border py-2.5 text-xs font-medium transition cursor-pointer ${
                       selected
                         ? 'border-[#f3eee6] bg-[#f3eee6] text-[#1d0857]'
                         : 'border-[#f3eee6]/20 text-[#cdc5e8] hover:border-[#f3eee6]/45 hover:text-[#f3eee6]'
                     }`}
                   >
-                    {prof}
+                    {soundLabels[prof]}
                   </button>
                 );
               })}
@@ -318,7 +441,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <div>
             <div className="mb-1.5 flex items-center justify-between text-xs text-[#cdc5e8]">
-              <span>Typewriter volume</span>
+              <span>{t.settings.volumeLabel}</span>
               <span className="font-mono-code text-[#9e93c4]">
                 {Math.round(composerPrefs.volume * 100)}%
               </span>
@@ -337,13 +460,123 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Section 3: Privacy, Data Control & Sign Out */}
+      {/* Section 3: Scoring Guide (#scoring-guide) */}
+      <section
+        id="scoring-guide"
+        ref={scoringGuideRef}
+        className="mt-10 scroll-mt-10 border-t border-[#f3eee6]/16 pt-6"
+      >
+        <button
+          type="button"
+          aria-expanded={scoringGuideOpen}
+          aria-controls="scoring-guide-body"
+          onClick={() => setScoringGuideOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-4 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f3eee6]"
+        >
+          <div>
+            <p className="text-sm text-[#9e93c4]">
+              {t.settings.scoringGuideSection}
+            </p>
+            <p className="mt-1 max-w-lg text-xs leading-relaxed text-[#cdc5e8]">
+              {t.settings.scoringGuideIntro}
+            </p>
+          </div>
+          {scoringGuideOpen ? (
+            <ChevronUp className="h-4 w-4 shrink-0 text-[#9e93c4]" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 text-[#9e93c4]" />
+          )}
+        </button>
+
+        {scoringGuideOpen && (
+          <div id="scoring-guide-body" className="mt-6 space-y-7">
+            <p className="rounded-[10px] border border-[#f3eee6]/14 bg-[#f3eee6]/[0.03] px-4 py-3 text-xs leading-relaxed text-[#cdc5e8]">
+              {t.settings.scoringGuideHabitsNote}
+            </p>
+
+            {/* The 6 Dimensions */}
+            <div>
+              <h3 className="text-[11px] font-medium tracking-[0.14em] text-[#9e93c4] uppercase">
+                {t.settings.scoringGuideDimensionsHeading}
+              </h3>
+              <ul className="mt-2.5 divide-y divide-[#f3eee6]/12 border-y border-[#f3eee6]/12">
+                {SKILL_DIMENSIONS.map((dim) => (
+                  <li
+                    key={dim}
+                    className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-baseline sm:gap-4"
+                  >
+                    <span className="w-28 shrink-0 text-sm font-medium text-[#f3eee6]">
+                      {t.skillDimensions[dim].label}
+                    </span>
+                    <span className="text-xs leading-relaxed text-[#cdc5e8]">
+                      {t.skillDimensions[dim].note}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Tier Labels (0–4 Scale) */}
+            <div>
+              <h3 className="text-[11px] font-medium tracking-[0.14em] text-[#9e93c4] uppercase">
+                {t.settings.scoringGuideTiersHeading}
+              </h3>
+              <ul className="mt-2.5 divide-y divide-[#f3eee6]/12 border-y border-[#f3eee6]/12">
+                {([4, 3, 2, 1, 0] as const satisfies readonly SkillBand[]).map(
+                  (band) => (
+                    <li
+                      key={band}
+                      className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:gap-4"
+                    >
+                      <div className="flex w-36 shrink-0 items-center gap-2">
+                        <span className="font-mono-code w-4 text-xs font-semibold tabular-nums text-[#f3eee6]">
+                          {band}
+                        </span>
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium tracking-[0.08em] uppercase ${SKILL_BAND_PILL_CLASSES[band]}`}
+                        >
+                          {t.skillBands[band]}
+                        </span>
+                      </div>
+                      <span className="text-xs leading-relaxed text-[#cdc5e8]">
+                        {t.settings.scoringGuideTierDescriptions[band]}
+                      </span>
+                    </li>
+                  ),
+                )}
+              </ul>
+            </div>
+
+            {/* Move Badges */}
+            <div>
+              <h3 className="text-[11px] font-medium tracking-[0.14em] text-[#9e93c4] uppercase">
+                {t.settings.scoringGuideMovesHeading}
+              </h3>
+              <ul className="mt-2.5 divide-y divide-[#f3eee6]/12 border-y border-[#f3eee6]/12">
+                {ARGUMENT_QUALIFICATIONS.map((q) => (
+                  <li
+                    key={q}
+                    className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:gap-4"
+                  >
+                    <div className="w-36 shrink-0">
+                      <QualificationBadge qualification={q} size="sm" />
+                    </div>
+                    <span className="text-xs leading-relaxed text-[#cdc5e8]">
+                      {t.settings.scoringGuideMoveDescriptions[q]}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 4: Privacy, Data Control & Sign Out */}
       <section className="mt-10 border-t border-[#f3eee6]/16 pt-6">
-        <p className="text-sm text-[#9e93c4]">Privacy &amp; account</p>
+        <p className="text-sm text-[#9e93c4]">{t.settings.privacySection}</p>
         <p className="mt-2 max-w-lg text-xs leading-relaxed text-[#cdc5e8]">
-          Tafakkur tracks observed reasoning habits only—never personality
-          types, political beliefs, or sensitive traits. Never enter sensitive
-          personal details inside debate arguments.
+          {t.settings.privacyDesc}
         </p>
 
         {actionError && (
@@ -360,7 +593,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             className="btn-editorial-outline"
           >
             <Download className="h-4 w-4" />
-            <span>{exporting ? 'Exporting…' : 'Export my data (JSON)'}</span>
+            <span>
+              {exporting ? t.settings.exporting : t.settings.exportData}
+            </span>
           </button>
 
           <button
@@ -369,29 +604,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             className="btn-editorial-outline"
           >
             <LogOut className="h-4 w-4" />
-            <span>Sign out</span>
+            <span>{t.settings.signOut}</span>
           </button>
 
           <button
+            ref={deleteBtnRef}
             type="button"
+            aria-haspopup="dialog"
+            aria-expanded={deleteOpen}
             onClick={() => setDeleteOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded border border-[#fb7185]/45 px-4 text-sm font-medium text-[#fb7185] transition hover:bg-[#ef233c]/18 cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-[8px] border border-[#fb7185]/45 px-4 text-sm font-medium text-[#fb7185] transition hover:bg-[#ef233c]/18 cursor-pointer"
           >
             <Trash2 className="h-4 w-4" />
-            <span>Delete account</span>
+            <span>{t.settings.deleteAccount}</span>
           </button>
         </div>
       </section>
 
-      <Modal
+      {/* Button-Anchored Delete Account Confirmation ("Menus start at their button") */}
+      <OriginMenu
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
-        title="Delete your account?"
-        description="This permanently removes your profile, transcripts, Thinking Reports, and achievements. This action cannot be undone."
+        anchorRef={deleteBtnRef}
+        align="start"
+        side="top"
+        role="dialog"
+        showBackdrop
+        widthClass="w-[min(360px,calc(100vw-24px))]"
+        ariaLabel={t.settings.deleteModalTitle}
+        radiusClass="rounded-[16px]"
+        className="p-6"
       >
-        <div className="flex items-center justify-end gap-2">
+        <h2 className="font-display text-2xl font-normal text-[#f3eee6]">
+          {t.settings.deleteModalTitle}
+        </h2>
+        <p className="mt-2 text-xs leading-relaxed text-[#cdc5e8]">
+          {t.settings.deleteModalDesc}
+        </p>
+        <div className="mt-5 flex items-center justify-end gap-2">
           <Button variant="secondary" onClick={() => setDeleteOpen(false)}>
-            Cancel
+            {t.settings.cancel}
           </Button>
           <Button
             variant="danger"
@@ -399,10 +651,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             onClick={() => void handleDeleteAccount()}
           >
             <ShieldAlert className="h-4 w-4" />
-            {deleting ? 'Deleting…' : 'Confirm delete'}
+            {deleting ? t.settings.deleting : t.settings.confirmDelete}
           </Button>
         </div>
-      </Modal>
+      </OriginMenu>
     </div>
   );
 };

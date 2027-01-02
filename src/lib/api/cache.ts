@@ -19,6 +19,7 @@ export interface SwrFetchOptions {
 export const CACHE_TTLS = {
   ME: 30_000,
   DAILY_TOPIC: 300_000,
+  TOPICS: 300_000,
   DEBATES: 20_000,
   REPORT: 600_000,
 } as const;

@@ -32,9 +32,9 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const sizeClasses: Record<NonNullable<ButtonProps['size']>, string> = {
-    sm: 'px-3 py-1.5 text-xs rounded-lg',
-    md: 'px-4 py-2.5 text-sm rounded-xl',
-    lg: 'px-6 py-3 text-base rounded-xl',
+    sm: 'px-3 py-1.5 text-xs rounded-[6px]',
+    md: 'px-4 py-2.5 text-sm rounded-[8px]',
+    lg: 'px-6 py-3 text-base rounded-[8px]',
   };
 
   return (
@@ -207,7 +207,7 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.id)}
             className={cn(
-              'rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a855f7]/80',
+              'rounded-[7px] px-3.5 py-1.5 text-sm font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a855f7]/80',
               active
                 ? 'bg-white text-[#1d0857] shadow-sm'
                 : 'text-[#cdc5e8] hover:text-white',

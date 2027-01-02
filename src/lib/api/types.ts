@@ -11,6 +11,7 @@ import type {
   DebatePosition,
   DebateStatus,
   ExitReason,
+  Locale,
   ReadinessFlag,
   ThinkingReportDTO,
   TopicCategory,
@@ -33,6 +34,7 @@ export interface PublicTopicResponse {
 export interface ClientDebateView {
   readonly id: string;
   readonly topic: PublicTopicResponse;
+  readonly locale?: Locale;
   readonly assigned_round1_position: DebatePosition;
   readonly status: DebateStatus;
   readonly round1_exit_reason: ExitReason | null;
@@ -54,6 +56,7 @@ export interface DebateSummaryItem {
   readonly id: string;
   readonly topic_id: string;
   readonly topic_title?: string | null;
+  readonly locale?: Locale;
   readonly assigned_round1_position: DebatePosition;
   readonly status: DebateStatus;
   readonly completed_at: string | null;
@@ -96,6 +99,7 @@ export interface MeResponse {
     readonly handle: string | null;
     readonly weekly_goal: number;
     readonly timezone: string;
+    readonly locale?: Locale;
     readonly onboarding_completed: boolean;
     readonly created_at: string;
   };
@@ -205,6 +209,7 @@ export class ApiClientError extends Error {
 export interface ApiRequestOptions {
   readonly signal?: AbortSignal;
   readonly forceRefresh?: boolean;
+  readonly locale?: Locale;
 }
 
 export interface TafakkurApiClient {
@@ -214,14 +219,25 @@ export interface TafakkurApiClient {
     handle?: string;
     timezone?: string;
     weekly_goal?: number;
+    locale?: Locale;
   }): Promise<{ profile: MeResponse['profile'] }>;
   exportMyData(): Promise<Record<string, unknown>>;
   deleteAccount(): Promise<{ deleted: boolean }>;
 
+  listTopics(
+    options?: ApiRequestOptions,
+  ): Promise<{
+    topics: readonly PublicTopicResponse[];
+    daily_topic_id: string | null;
+    locale?: Locale;
+  }>;
   getDailyTopic(
     options?: ApiRequestOptions,
-  ): Promise<{ topic: PublicTopicResponse }>;
-  createDebate(topicId: string): Promise<{ debate: ClientDebateView }>;
+  ): Promise<{ topic: PublicTopicResponse; locale?: Locale }>;
+  createDebate(
+    topicId: string,
+    locale?: Locale,
+  ): Promise<{ debate: ClientDebateView }>;
   listDebates(
     limit?: number,
     offset?: number,
@@ -229,7 +245,7 @@ export interface TafakkurApiClient {
   ): Promise<{ debates: readonly DebateSummaryItem[] }>;
   getDebate(
     debateId: string,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; locale?: Locale },
   ): Promise<{ debate: ClientDebateView }>;
   deleteDebate(debateId: string): Promise<{ deleted: boolean }>;
   startDebate(debateId: string): Promise<{ status: DebateStatus }>;

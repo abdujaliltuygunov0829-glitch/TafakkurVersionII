@@ -6,12 +6,11 @@
 //
 // PROTECTED INTEGRATIONS:
 //   - Mounts `<ArgumentComposer />` (`Typewriter` | `Standard`) with ZERO
-//     `transform`, `filter`, `contain: paint`, or `backdrop-filter` on any
-//     ancestor so Focus Desk `position: fixed` & mobile `visualViewport` stay intact.
-//   - Preserves `reconcileFailedTurnSend`, soft-warning modal, `safetyCeilingReached`,
-//     7-stage async checkpointed evaluation polling, and canonical stance semantics:
-//     FOR = Electric Blue (#2f7bff), AGAINST = Vivid Crimson (#ef233c),
-//     STEELMAN = Hollow Purple (#9333ea / #e879f9).
+//     `transform`, `filter`, `will-change: transform`, `contain: paint`, or
+//     `backdrop-filter` on ANY ancestor so Focus Desk `position: fixed` works cleanly.
+//   - Floating top-left `X` button opens `<OriginMenu>` `LeaveSheet` directly from
+//     `top left` out of `X` and collapses right back into `X`!
+//   - Leaving returns via `navigateBackToCard(...)` back to the originating card.
 // =============================================================================
 
 import { AlertTriangle, ArrowRight, Play, RotateCcw, X } from 'lucide-react';
@@ -22,7 +21,9 @@ import type {
   DebateStatus,
   ReadinessFlag,
 } from '../../shared/types/domain.js';
+import { OriginMenu, useSpatialNav } from '../components/SpatialMotion.js';
 import { Button, Modal } from '../components/ui/primitives.js';
+import { useI18n } from '../i18n/I18nProvider.js';
 import { apiClient, isAbortError } from '../lib/api/client.js';
 import { reconcileFailedTurnSend } from '../lib/api/turnRecovery.js';
 import {
@@ -50,16 +51,6 @@ const PROGRESS_STAGES: readonly DebateStatus[] = [
   'EVALUATING',
 ];
 
-const DEBATE_STARTERS = [
-  'The strongest reason is…',
-  'A critic would say…',
-];
-
-const STEELMAN_STARTERS = [
-  'The strongest case for the other side is…',
-  'Even if I disagree, their sharpest point is…',
-];
-
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -78,14 +69,17 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-const SessionProgressBar: React.FC<{ status: DebateStatus }> = ({ status }) => {
+const SessionProgressBar: React.FC<{
+  status: DebateStatus;
+  ariaLabel: string;
+}> = ({ status, ariaLabel }) => {
   const idx = PROGRESS_STAGES.indexOf(status);
   if (idx < 0) return null;
   return (
     <div
       className="session-progress"
       role="progressbar"
-      aria-label="Session progress"
+      aria-label={ariaLabel}
       aria-valuemin={1}
       aria-valuemax={PROGRESS_STAGES.length}
       aria-valuenow={idx + 1}
@@ -100,88 +94,11 @@ const SessionProgressBar: React.FC<{ status: DebateStatus }> = ({ status }) => {
   );
 };
 
-interface LeaveSheetProps {
-  open: boolean;
-  abandoning: boolean;
-  onStay: () => void;
-  onLeaveSaved: () => void;
-  onAbandon: () => void;
-}
-
-const LeaveSheet: React.FC<LeaveSheetProps> = ({
-  open,
-  abandoning,
-  onStay,
-  onLeaveSaved,
-  onAbandon,
-}) => {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onStay();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onStay]);
-
-  if (!open) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-50 grid items-end bg-black/65 sm:place-items-center"
-      onClick={onStay}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="leave-sheet-title"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md border-t border-[#f3eee6]/20 bg-[#1d0857] px-6 pt-7 pb-[calc(24px+env(safe-area-inset-bottom))] sm:rounded sm:border sm:p-7"
-      >
-        <h2
-          id="leave-sheet-title"
-          className="font-display text-3xl font-normal text-[#f3eee6]"
-        >
-          Leave this session?
-        </h2>
-        <p className="mt-2 text-sm leading-relaxed text-[#cdc5e8]">
-          Your progress is already saved. You can pick up right where you left
-          off anytime from Home or your Journal.
-        </p>
-
-        <button
-          type="button"
-          autoFocus
-          onClick={onStay}
-          className="btn-ivory mt-6 h-12 w-full text-sm"
-        >
-          Keep going
-        </button>
-
-        <button
-          type="button"
-          onClick={onLeaveSaved}
-          className="mt-3 block w-full py-2.5 text-center text-sm text-[#f3eee6] underline underline-offset-4 hover:opacity-85 cursor-pointer"
-        >
-          Leave for now
-        </button>
-
-        <button
-          type="button"
-          disabled={abandoning}
-          onClick={onAbandon}
-          className="mt-1 block w-full py-2 text-center text-xs text-[#9e93c4] hover:text-[#fb7185] cursor-pointer disabled:opacity-45"
-        >
-          {abandoning ? 'Pausing session…' : 'Mark session as paused'}
-        </button>
-      </div>
-    </div>
-  );
-};
-
 export const DebateArenaPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { t } = useI18n();
+  const { navigateBackToCard } = useSpatialNav();
 
   const [debate, setDebate] = useState<ClientDebateView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -203,12 +120,16 @@ export const DebateArenaPage: React.FC = () => {
   const [evalJob, setEvalJob] = useState<EvaluationJobSnapshot | null>(null);
   const [evalRetryingMsg, setEvalRetryingMsg] = useState<string | null>(null);
   const [evalError, setEvalError] = useState<string | null>(null);
+  const [evalInsufficientMsg, setEvalInsufficientMsg] = useState<string | null>(
+    null,
+  );
 
   const evalRunIdRef = useRef(0);
   const evalAbortRef = useRef<AbortController | null>(null);
   const debateLoadRunRef = useRef(0);
   const isMountedRef = useRef(true);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const leaveBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -237,14 +158,14 @@ export const DebateArenaPage: React.FC = () => {
         ) {
           return;
         }
-        setError(err instanceof Error ? err.message : 'Could not load debate.');
+        setError(err instanceof Error ? err.message : t.arena.notFound);
       } finally {
         if (!signal?.aborted && debateLoadRunRef.current === runId) {
           setLoading(false);
         }
       }
     },
-    [id, navigate],
+    [id, navigate, t.arena.notFound],
   );
 
   useEffect(() => {
@@ -253,7 +174,6 @@ export const DebateArenaPage: React.FC = () => {
     return () => controller.abort();
   }, [refreshDebate]);
 
-  // Smoothly scroll transcript end into view on new turns or coach thinking
   const currentTurnCount = debate?.turns.length ?? 0;
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -271,6 +191,7 @@ export const DebateArenaPage: React.FC = () => {
       const { signal } = controller;
 
       setEvalError(null);
+      setEvalInsufficientMsg(null);
       setEvalRetryingMsg(null);
 
       const isStale = () => signal.aborted || evalRunIdRef.current !== runId;
@@ -289,8 +210,7 @@ export const DebateArenaPage: React.FC = () => {
             if (existing.status === 'failed') {
               setEvalJob(existing);
               setEvalError(
-                existing.error?.message ??
-                  'Previous evaluation paused on a stage. Click Retry to resume from the last checkpoint.',
+                existing.error?.message ?? t.arena.evalPausedFallback,
               );
               return;
             }
@@ -328,8 +248,7 @@ export const DebateArenaPage: React.FC = () => {
 
           if (current.status === 'failed' || current.next_action === 'retry') {
             setEvalError(
-              current.error?.message ??
-                'Evaluation stage failed. Click Retry to resume from your saved checkpoint.',
+              current.error?.message ?? t.arena.evalStageFailedFallback,
             );
             return;
           }
@@ -344,13 +263,15 @@ export const DebateArenaPage: React.FC = () => {
 
           if (current.retry_after_ms && current.retry_after_ms > 0) {
             setEvalRetryingMsg(
-              `Stage busy — retrying in ${Math.max(1, Math.ceil(current.retry_after_ms / 1000))}s…`,
+              t.arena.evalRetryInSec(
+                Math.max(1, Math.ceil(current.retry_after_ms / 1000)),
+              ),
             );
           } else if (
             current.next_action === 'poll_status' ||
             current.is_leased
           ) {
-            setEvalRetryingMsg('Syncing active evaluation step…');
+            setEvalRetryingMsg(t.arena.evalSyncingStep);
           } else {
             setEvalRetryingMsg(null);
           }
@@ -395,39 +316,57 @@ export const DebateArenaPage: React.FC = () => {
                 stepErr.status === 403 ||
                 stepErr.status === 404 ||
                 stepErr.status === 409 ||
+                stepErr.status === 422 ||
                 stepErr.status === 503);
 
-            if (isTerminal || consecutiveErrors >= MAX_EVAL_CONSECUTIVE_ERRORS) {
+            if (
+              stepErr instanceof ApiClientError &&
+              (stepErr.status === 422 ||
+                stepErr.code === 'INSUFFICIENT_ARGUMENT')
+            ) {
+              setEvalInsufficientMsg(stepErr.message);
+              return;
+            }
+
+            if (
+              isTerminal ||
+              consecutiveErrors >= MAX_EVAL_CONSECUTIVE_ERRORS
+            ) {
               setEvalError(
                 stepErr instanceof Error
                   ? stepErr.message
-                  : 'Evaluation temporarily unavailable. Click Retry to resume.',
+                  : t.arena.evalUnavailableFallback,
               );
               return;
             }
 
             setEvalRetryingMsg(
-              `Temporary network hiccup — retrying stage in ${Math.max(1, Math.ceil(retryMs / 1000))}s…`,
+              t.arena.evalNetworkHiccup(
+                Math.max(1, Math.ceil(retryMs / 1000)),
+              ),
             );
             await abortableSleep(Math.min(retryMs, 10_000), signal);
           }
         }
 
         if (!isStale()) {
-          setEvalError(
-            'Evaluation is taking longer than expected. Click Retry to resume from your saved checkpoint.',
-          );
+          setEvalError(t.arena.evalTakingLonger);
         }
       } catch (err) {
         if (isAbortError(err) || isStale()) return;
+        if (
+          err instanceof ApiClientError &&
+          (err.status === 422 || err.code === 'INSUFFICIENT_ARGUMENT')
+        ) {
+          setEvalInsufficientMsg(err.message);
+          return;
+        }
         setEvalError(
-          err instanceof Error
-            ? err.message
-            : 'Evaluation temporarily unavailable. Please retry.',
+          err instanceof Error ? err.message : t.arena.evalUnavailableFallback,
         );
       }
     },
-    [id, navigate],
+    [id, navigate, t.arena],
   );
 
   useEffect(() => {
@@ -447,7 +386,7 @@ export const DebateArenaPage: React.FC = () => {
       await apiClient.startDebate(id);
       await refreshDebate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start round.');
+      setError(err instanceof Error ? err.message : t.arena.startRoundError);
     } finally {
       setTransitioning(false);
     }
@@ -478,7 +417,7 @@ export const DebateArenaPage: React.FC = () => {
       setDraft('');
       setDebate((prev) => {
         if (!prev) return prev;
-        const existingIds = new Set(prev.turns.map((t) => t.id));
+        const existingIds = new Set(prev.turns.map((item) => item.id));
         const nextTurns = [...prev.turns];
         if (!existingIds.has(res.userTurn.id)) nextTurns.push(res.userTurn);
         if (!existingIds.has(res.aiTurn.id)) nextTurns.push(res.aiTurn);
@@ -486,9 +425,13 @@ export const DebateArenaPage: React.FC = () => {
           ...prev,
           turns: nextTurns,
           round1_readiness:
-            prev.status === 'ROUND_1' ? res.readiness_flag : prev.round1_readiness,
+            prev.status === 'ROUND_1'
+              ? res.readiness_flag
+              : prev.round1_readiness,
           round2_readiness:
-            prev.status === 'ROUND_2' ? res.readiness_flag : prev.round2_readiness,
+            prev.status === 'ROUND_2'
+              ? res.readiness_flag
+              : prev.round2_readiness,
           steelman_readiness:
             prev.status === 'STEELMAN'
               ? res.readiness_flag
@@ -516,9 +459,7 @@ export const DebateArenaPage: React.FC = () => {
         if (reconciled.outcome === 'saved_without_reply') {
           setDebate(reconciled.debate);
           setDraft('');
-          setError(
-            'Your argument was saved safely, but the coach reply did not finish loading. Continue with another point or finish the round.',
-          );
+          setError(t.arena.savedWithoutReply);
           return;
         }
         if (reconciled.debate) {
@@ -539,7 +480,7 @@ export const DebateArenaPage: React.FC = () => {
           setRetryDraft(text);
         }
       } else {
-        setError(err instanceof Error ? err.message : 'Failed to send turn.');
+        setError(err instanceof Error ? err.message : t.arena.sendTurnError);
       }
     } finally {
       if (isMountedRef.current) {
@@ -565,7 +506,7 @@ export const DebateArenaPage: React.FC = () => {
       setRetryDraft(null);
       await refreshDebate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to finish round.');
+      setError(err instanceof Error ? err.message : t.arena.finishRoundError);
     } finally {
       setTransitioning(false);
     }
@@ -578,14 +519,13 @@ export const DebateArenaPage: React.FC = () => {
     try {
       await apiClient.abandonDebate(id);
       setLeaveOpen(false);
-      navigate('/journal');
+      navigateBackToCard('/journal', {
+        spatialId: `journal-debate-${id}`,
+        title: debate?.topic.question,
+      });
     } catch (err) {
       setLeaveOpen(false);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not pause and save this debate.',
-      );
+      setError(err instanceof Error ? err.message : t.arena.abandonError);
     } finally {
       setAbandoning(false);
     }
@@ -599,35 +539,80 @@ export const DebateArenaPage: React.FC = () => {
       await apiClient.resumeDebate(id);
       await refreshDebate();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Could not resume this debate.',
-      );
+      setError(err instanceof Error ? err.message : t.arena.resumeError);
     } finally {
       setTransitioning(false);
     }
   };
 
-  // Floating Leave Button + Leave Sheet rendered across all active session stages
+  // Floating Leave Button + Origin-Anchored LeaveSheet ("Menus start at their button")
+  // Expands cleanly from `top left` right out of `X` and collapses back into `X`.
   const leaveChrome = (
     <>
       <button
+        ref={leaveBtnRef}
         type="button"
-        aria-label="Leave session"
-        onClick={() => setLeaveOpen(true)}
+        aria-label={t.arena.leaveSessionAria}
+        aria-haspopup="dialog"
+        aria-expanded={leaveOpen}
+        onClick={() => setLeaveOpen((v) => !v)}
         className="fixed top-[calc(10px+env(safe-area-inset-top))] left-3 z-40 grid h-11 w-11 place-items-center rounded-full text-[#cdc5e8] transition hover:bg-[#f3eee6]/10 hover:text-[#f3eee6] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3eee6]"
       >
         <X size={21} strokeWidth={1.6} />
       </button>
-      <LeaveSheet
+
+      <OriginMenu
         open={leaveOpen}
-        abandoning={abandoning}
-        onStay={() => setLeaveOpen(false)}
-        onLeaveSaved={() => {
-          setLeaveOpen(false);
-          navigate('/');
-        }}
-        onAbandon={() => void handleAbandon()}
-      />
+        onClose={() => setLeaveOpen(false)}
+        anchorRef={leaveBtnRef}
+        align="start"
+        side="bottom"
+        role="dialog"
+        showBackdrop
+        widthClass="w-[min(360px,calc(100vw-24px))]"
+        ariaLabel={t.arena.leaveTitle}
+        radiusClass="rounded-[16px]"
+        className="p-6"
+      >
+        <h2 className="font-display text-3xl font-normal text-[#f3eee6]">
+          {t.arena.leaveTitle}
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#cdc5e8]">
+          {t.arena.leaveBody}
+        </p>
+
+        <button
+          type="button"
+          autoFocus
+          onClick={() => setLeaveOpen(false)}
+          className="btn-ivory mt-6 h-12 w-full text-sm"
+        >
+          {t.arena.leaveStay}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setLeaveOpen(false);
+            navigateBackToCard('/debate', {
+              spatialId: debate ? `topic-card-${debate.topic.id}` : undefined,
+              title: debate?.topic.question,
+            });
+          }}
+          className="mt-3 block w-full py-2.5 text-center text-sm text-[#f3eee6] underline underline-offset-4 hover:opacity-85 cursor-pointer"
+        >
+          {t.arena.leaveForNow}
+        </button>
+
+        <button
+          type="button"
+          disabled={abandoning}
+          onClick={() => void handleAbandon()}
+          className="mt-1 block w-full py-2 text-center text-xs text-[#9e93c4] hover:text-[#fb7185] cursor-pointer disabled:opacity-45"
+        >
+          {abandoning ? t.arena.leavingAbandon : t.arena.leaveAbandon}
+        </button>
+      </OriginMenu>
     </>
   );
 
@@ -636,7 +621,7 @@ export const DebateArenaPage: React.FC = () => {
       <main className="editorial-canvas for-side">
         <div
           className="mx-auto flex min-h-[100svh] max-w-2xl flex-col justify-center px-6 animate-pulse space-y-5"
-          aria-label="Loading debate arena"
+          aria-label={t.arena.loadingAria}
         >
           <div className="h-4 w-32 rounded bg-[#f3eee6]/12" />
           <div className="h-12 w-full rounded bg-[#f3eee6]/14" />
@@ -650,13 +635,13 @@ export const DebateArenaPage: React.FC = () => {
     return (
       <main className="editorial-canvas for-side">
         <div className="mx-auto flex min-h-[100svh] max-w-lg flex-col items-center justify-center px-6 text-center">
-          <p className="text-sm text-rose-200">{error ?? 'Debate not found.'}</p>
+          <p className="text-sm text-rose-200">{error ?? t.arena.notFound}</p>
           <button
             type="button"
             onClick={() => navigate('/')}
             className="btn-ivory mt-5 h-11 px-6 text-sm"
           >
-            Return Home
+            {t.arena.returnHome}
           </button>
         </div>
       </main>
@@ -674,7 +659,10 @@ export const DebateArenaPage: React.FC = () => {
 
     return (
       <>
-        <SessionProgressBar status={debate.status} />
+        <SessionProgressBar
+          status={debate.status}
+          ariaLabel={t.arena.sessionProgressAria}
+        />
         {leaveChrome}
         <main
           className={`editorial-canvas ${isForRound1 ? 'for-side' : 'against-side'}`}
@@ -685,33 +673,38 @@ export const DebateArenaPage: React.FC = () => {
             </header>
 
             <div className="my-10">
-              <p className="text-sm text-[#cdc5e8]">Today’s question</p>
-              <h1 className="font-display mt-3 text-[clamp(2.25rem,8vw,3.35rem)] leading-[1.08] font-normal tracking-[-0.025em] text-[#f3eee6]">
+              <p className="text-sm text-[#cdc5e8]">{t.arena.todaysQuestion}</p>
+              <h1 className="font-display mt-3 text-[clamp(2.15rem,7.5vw,3.3rem)] leading-[1.08] font-normal tracking-[-0.025em] text-[#f3eee6]">
                 {debate.topic.question}
               </h1>
 
               <p className="mt-5 text-[18px] text-[#f3eee6]">
-                You’ll start by arguing{' '}
+                {t.arena.startByArguingPrefix}{' '}
                 <strong
                   className="font-semibold"
                   style={{ color: 'var(--stance-accent-soft)' }}
                 >
-                  {isForRound1 ? 'FOR' : 'AGAINST'}
+                  {isForRound1 ? t.stances.for : t.stances.against}
                 </strong>
                 .
               </p>
               {assignedLabel && (
-                <p className="mt-1.5 border-l-2 pl-3.5 text-sm leading-relaxed text-[#cdc5e8]" style={{ borderColor: 'var(--stance-accent)' }}>
+                <p
+                  className="mt-1.5 border-l-2 pl-3.5 text-sm leading-relaxed text-[#cdc5e8]"
+                  style={{ borderColor: 'var(--stance-accent)' }}
+                >
                   {assignedLabel}
                 </p>
               )}
 
               <ol className="mt-7 space-y-3 text-[15px] text-[#f3eee6]">
-                {[
-                  ['1', 'Defend your side and answer Socratic pushback.'],
-                  ['2', 'Switch and argue the opposite case cleanly.'],
-                  ['3', 'Build the strongest Steelman for the other side.'],
-                ].map(([num, copy]) => (
+                {(
+                  [
+                    ['1', t.arena.step1],
+                    ['2', t.arena.step2],
+                    ['3', t.arena.step3],
+                  ] as const
+                ).map(([num, copy]) => (
                   <li key={num} className="flex items-baseline gap-4">
                     <span
                       className="font-display w-4 shrink-0 text-[22px] leading-none"
@@ -725,8 +718,7 @@ export const DebateArenaPage: React.FC = () => {
               </ol>
 
               <p className="mt-6 text-sm leading-relaxed text-[#9e93c4]">
-                Arguing a side you don’t hold shows you where your own reasoning
-                is weak.
+                {t.arena.introNote}
               </p>
 
               {error && (
@@ -742,7 +734,9 @@ export const DebateArenaPage: React.FC = () => {
               disabled={transitioning}
               className="btn-ivory w-full"
             >
-              <span>{transitioning ? 'Entering Round 1…' : 'Begin Round 1'}</span>
+              <span>
+                {transitioning ? t.arena.enteringRound1 : t.arena.beginRound1}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -757,15 +751,18 @@ export const DebateArenaPage: React.FC = () => {
   if (debate.status === 'SWITCH') {
     const wasFor = debate.assigned_round1_position === 'POSITION_A';
     const prevLabel = wasFor
-      ? (debate.topic.position_a_label ?? 'Position A')
-      : (debate.topic.position_b_label ?? 'Position B');
+      ? (debate.topic.position_a_label ?? t.stances.for)
+      : (debate.topic.position_b_label ?? t.stances.against);
     const nextLabel = wasFor
-      ? (debate.topic.position_b_label ?? 'Position B')
-      : (debate.topic.position_a_label ?? 'Position A');
+      ? (debate.topic.position_b_label ?? t.stances.against)
+      : (debate.topic.position_a_label ?? t.stances.for);
 
     return (
       <>
-        <SessionProgressBar status={debate.status} />
+        <SessionProgressBar
+          status={debate.status}
+          ariaLabel={t.arena.sessionProgressAria}
+        />
         {leaveChrome}
         <SwitchSequence
           topicQuestion={debate.topic.question}
@@ -787,14 +784,13 @@ export const DebateArenaPage: React.FC = () => {
       <main className="editorial-canvas for-side">
         <div className="mx-auto flex min-h-[100svh] max-w-lg flex-col justify-center px-6 text-center">
           <p className="text-xs tracking-[0.2em] text-[#9e93c4] uppercase">
-            Paused session
+            {t.arena.pausedEyebrow}
           </p>
           <h1 className="font-display mt-3 text-3xl font-normal text-[#f3eee6]">
             {debate.topic.question}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#cdc5e8]">
-            Your previous turns are safely preserved. Resume right where you
-            left off.
+            {t.arena.pausedBody}
           </p>
           {error && (
             <p className="mt-4 rounded border border-[#fb7185]/45 bg-[#ef233c]/16 px-3.5 py-2 text-xs text-rose-100">
@@ -804,10 +800,15 @@ export const DebateArenaPage: React.FC = () => {
           <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
             <button
               type="button"
-              onClick={() => navigate('/journal')}
+              onClick={() =>
+                navigateBackToCard('/journal', {
+                  spatialId: id ? `journal-debate-${id}` : undefined,
+                  title: debate.topic.question,
+                })
+              }
               className="btn-editorial-outline px-6"
             >
-              Back to Journal
+              {t.arena.backToJournal}
             </button>
             <button
               type="button"
@@ -816,7 +817,9 @@ export const DebateArenaPage: React.FC = () => {
               className="btn-ivory h-11 px-6 text-sm"
             >
               <Play className="h-4 w-4" />
-              <span>{transitioning ? 'Resuming…' : 'Resume debate'}</span>
+              <span>
+                {transitioning ? t.arena.resuming : t.arena.resumeDebate}
+              </span>
             </button>
           </div>
         </div>
@@ -828,9 +831,56 @@ export const DebateArenaPage: React.FC = () => {
   // Screen 7: Evaluating (EVALUATING)
   // -------------------------------------------------------------------------
   if (debate.status === 'EVALUATING') {
+    if (evalInsufficientMsg) {
+      return (
+        <>
+          <SessionProgressBar
+            status={debate.status}
+            ariaLabel={t.arena.sessionProgressAria}
+          />
+          {leaveChrome}
+          <main className="editorial-canvas steelman-side">
+            <div className="mx-auto flex min-h-[100svh] max-w-lg flex-col justify-center px-6 text-center">
+              <div className="mb-6 flex justify-center">
+                <TafakkurLogo mode="steelman" size="sm" />
+              </div>
+              <p className="font-mono-code text-xs tracking-[0.2em] text-[#9e93c4] uppercase">
+                {t.arena.insufficientEyebrow}
+              </p>
+              <h1 className="font-display mt-3 text-3xl font-normal text-[#f3eee6] sm:text-4xl">
+                {t.arena.insufficientTitle}
+              </h1>
+              <p className="mt-4 text-sm leading-relaxed text-[#cdc5e8]">
+                {evalInsufficientMsg}
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
+                <button
+                  type="button"
+                  onClick={() => navigate('/debate')}
+                  className="btn-ivory h-11 px-6 text-sm"
+                >
+                  {t.arena.startFreshSession}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateBackToCard('/journal')}
+                  className="btn-editorial-outline px-6"
+                >
+                  {t.arena.openJournal}
+                </button>
+              </div>
+            </div>
+          </main>
+        </>
+      );
+    }
+
     return (
       <>
-        <SessionProgressBar status={debate.status} />
+        <SessionProgressBar
+          status={debate.status}
+          ariaLabel={t.arena.sessionProgressAria}
+        />
         {leaveChrome}
         <EvaluationTheater
           status={evalJob?.status ?? 'queued'}
@@ -859,14 +909,16 @@ export const DebateArenaPage: React.FC = () => {
   ) as DebateRound;
 
   const isSteelman = activeRound === 'STEELMAN';
-  const roundTurns = debate.turns.filter((t) => t.round === activeRound);
+  const roundTurns = debate.turns.filter((item) => item.round === activeRound);
   const round1UserPoints =
     activeRound === 'ROUND_2'
       ? debate.turns
-          .filter((t) => t.round === 'ROUND_1' && t.speaker === 'user')
-          .map((t) => t.content)
+          .filter((item) => item.round === 'ROUND_1' && item.speaker === 'user')
+          .map((item) => item.content)
       : [];
-  const userTurnCount = roundTurns.filter((t) => t.speaker === 'user').length;
+  const userTurnCount = roundTurns.filter(
+    (item) => item.speaker === 'user',
+  ).length;
   const hasStartedRound = userTurnCount > 0;
 
   const userCurrentIsFor =
@@ -910,32 +962,31 @@ export const DebateArenaPage: React.FC = () => {
         ? 'var(--stance-accent-soft)'
         : '#9e93c4';
 
-  const starters = isSteelman ? STEELMAN_STARTERS : DEBATE_STARTERS;
+  const starters = isSteelman
+    ? t.arena.startersSteelman
+    : t.arena.startersDebate;
   const showStarters = roundTurns.length === 0 && !draft.trim() && !sending;
 
   const finishCtaLabel =
     activeRound === 'ROUND_1'
-      ? 'Finish Round 1 & Switch'
+      ? t.arena.finishRound1Cta
       : activeRound === 'ROUND_2'
-        ? 'Finish Round 2 → Steelman'
-        : 'See what Tafakkur noticed';
+        ? t.arena.finishRound2Cta
+        : t.arena.finishSteelmanCta;
 
   return (
     <>
-      <SessionProgressBar status={debate.status} />
+      <SessionProgressBar
+        status={debate.status}
+        ariaLabel={t.arena.sessionProgressAria}
+      />
       {leaveChrome}
       <main className={`editorial-canvas ${canvasSideClass}`}>
         <div className="mx-auto flex min-h-[100svh] max-w-[780px] flex-col px-5 pt-[calc(14px+env(safe-area-inset-top))] pb-[calc(20px+env(safe-area-inset-bottom))] sm:px-8">
           {/* Minimal Editorial Header */}
           <header className="flex min-h-[44px] items-center justify-between gap-3 pl-11">
             <div className="flex items-center gap-2.5 text-xs text-[#cdc5e8] sm:text-sm">
-              <span>
-                {activeRound === 'ROUND_1'
-                  ? 'Round 1'
-                  : activeRound === 'ROUND_2'
-                    ? 'Round 2'
-                    : 'Steelman'}
-              </span>
+              <span>{t.rounds[activeRound]}</span>
               {readinessDisplay && (
                 <>
                   <span className="text-[#f3eee6]/25">·</span>
@@ -944,7 +995,7 @@ export const DebateArenaPage: React.FC = () => {
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: readinessDotColor }}
                     />
-                    <span className="capitalize">{readinessDisplay}</span>
+                    <span>{t.readiness[readinessDisplay]}</span>
                   </span>
                 </>
               )}
@@ -959,12 +1010,14 @@ export const DebateArenaPage: React.FC = () => {
               }}
             >
               {isSteelman
-                ? 'Steelman'
-                : `Arguing ${userCurrentIsFor ? 'FOR' : 'AGAINST'}`}
+                ? t.stances.steelman
+                : userCurrentIsFor
+                  ? t.stances.arguingFor
+                  : t.stances.arguingAgainst}
             </span>
           </header>
 
-          {/* Topic Headline (shrinks quietly once user starts arguing) */}
+          {/* Topic Headline */}
           <div
             className={
               hasStartedRound
@@ -987,7 +1040,7 @@ export const DebateArenaPage: React.FC = () => {
                   className="font-medium"
                   style={{ color: 'var(--stance-accent-soft)' }}
                 >
-                  {isSteelman ? 'Steelman mission: ' : 'Defending: '}
+                  {isSteelman ? t.arena.steelmanMission : t.arena.defending}
                 </span>
                 {currentPositionLabel}
               </p>
@@ -998,7 +1051,7 @@ export const DebateArenaPage: React.FC = () => {
           {round1UserPoints.length > 0 && (
             <details className="mt-2 border-b border-[#f3eee6]/12 pb-2 text-xs text-[#cdc5e8]">
               <summary className="cursor-pointer py-1.5 text-[#9e93c4] hover:text-[#f3eee6]">
-                Your Round 1 points ({round1UserPoints.length})
+                {t.arena.round1PointsSummary(round1UserPoints.length)}
               </summary>
               <ul className="mt-2 max-h-40 space-y-2 overflow-y-auto pl-4 list-disc text-[#cdc5e8]/90">
                 {round1UserPoints.map((pt, idx) => (
@@ -1021,9 +1074,7 @@ export const DebateArenaPage: React.FC = () => {
                 className="font-display max-w-[36ch] border-l-2 pl-4 text-[22px] leading-[1.36] text-[#f3eee6] sm:text-[24px]"
                 style={{ borderColor: 'var(--stance-accent)' }}
               >
-                {isSteelman
-                  ? 'Make the strongest, most charitable case for the other side—better than its supporters would.'
-                  : 'Make your opening case for this side. One clear reason is enough to start.'}
+                {isSteelman ? t.arena.steelmanPrompt : t.arena.openingPrompt}
               </p>
             )}
 
@@ -1033,7 +1084,7 @@ export const DebateArenaPage: React.FC = () => {
                 return (
                   <div
                     key={turn.id}
-                    className="self-end max-w-[90%] rounded bg-[#f3eee6]/[0.09] px-4 py-3 text-[15px] leading-[1.6] text-[#f3eee6] sm:max-w-[82%]"
+                    className="self-end max-w-[90%] rounded-[10px] bg-[#f3eee6]/[0.09] px-4 py-3 text-[15px] leading-[1.6] text-[#f3eee6] sm:max-w-[82%]"
                   >
                     <p className="whitespace-pre-wrap">{turn.content}</p>
                     <div className="mt-1.5 text-right font-mono-code text-[10px] text-[#9e93c4]">
@@ -1043,20 +1094,13 @@ export const DebateArenaPage: React.FC = () => {
                 );
               }
 
-              const isLong = turn.content.length > 220;
               return (
                 <div
                   key={turn.id}
                   className="max-w-[44em] border-l-2 pl-4"
                   style={{ borderColor: 'var(--stance-accent)' }}
                 >
-                  <p
-                    className={`whitespace-pre-wrap text-[#f3eee6] ${
-                      isLong
-                        ? 'text-[16px] leading-[1.65] font-normal'
-                        : 'font-display text-[22px] leading-[1.35] font-medium sm:text-[24px]'
-                    }`}
-                  >
+                  <p className="whitespace-pre-wrap text-[16px] leading-[1.65] font-normal text-[#f3eee6]">
                     {turn.content}
                   </p>
                   <div className="mt-1.5 font-mono-code text-[10px] text-[#9e93c4]">
@@ -1071,7 +1115,7 @@ export const DebateArenaPage: React.FC = () => {
                 className="border-l-2 pl-4"
                 style={{ borderColor: 'var(--stance-accent)' }}
                 role="status"
-                aria-label="Tafakkur is thinking"
+                aria-label={t.arena.thinkingAria}
               >
                 <span className="typing-dots">
                   <i />
@@ -1086,7 +1130,7 @@ export const DebateArenaPage: React.FC = () => {
 
           {/* Outage / Send Recovery Banner */}
           {error && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded border border-[#fb7185]/45 bg-[#ef233c]/16 px-4 py-3 text-xs text-rose-100">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[#fb7185]/45 bg-[#ef233c]/16 px-4 py-3 text-xs text-rose-100">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-[#fb7185]" />
                 <span>{error}</span>
@@ -1099,45 +1143,52 @@ export const DebateArenaPage: React.FC = () => {
                   disabled={sending}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Retry Coach Reply
+                  {t.arena.retryCoachReply}
                 </Button>
               )}
             </div>
           )}
 
-          {/* Safety Ceiling Banner */}
+          {/* Round Complete Banner (composer locked) */}
           {safetyCeilingReached && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded border border-[#a855f7]/45 bg-[#9333ea]/18 px-4 py-3 text-xs text-[#f3eee6]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[#a855f7]/45 bg-[#9333ea]/18 px-4 py-3 text-xs text-[#f3eee6]">
               <span>
-                You’ve reached the turn limit for this round. Advance when
-                you’re ready.
+                {t.arena.roundCompleteNotice[activeRound] ??
+                  t.arena.safetyCeilingNotice}
               </span>
               <button
                 type="button"
                 onClick={() => void handleFinishRound(false)}
                 disabled={transitioning}
-                className="btn-ivory h-9 px-4 text-xs"
+                className="btn-ivory h-9 rounded-[6px] px-4 text-xs"
               >
                 {finishCtaLabel}
               </button>
             </div>
           )}
 
-          {/* Bottom Dock: Finish CTA, Starter Chips, and Protected Dual-Mode Composer */}
+          {/* Bottom Dock: Optional Early Advance, Starter Chips, and Protected Dual-Mode Composer */}
           <div className="mt-auto space-y-3 pt-2">
-            {userTurnCount >= 1 && !safetyCeilingReached && (
-              <button
-                type="button"
-                disabled={transitioning || sending}
-                onClick={() => void handleFinishRound(false)}
-                className="btn-editorial-outline w-full"
-              >
-                <span>
-                  {transitioning ? 'Advancing…' : finishCtaLabel}
-                </span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            )}
+            {userTurnCount >= 1 && !safetyCeilingReached ? (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs text-[#9e93c4]">
+                <span>{t.arena.optionalAdvanceHint}</span>
+                <button
+                  type="button"
+                  disabled={transitioning || sending}
+                  onClick={() => void handleFinishRound(false)}
+                  className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#f3eee6]/22 px-3 py-1.5 text-xs font-medium text-[#cdc5e8] transition hover:border-[#f3eee6]/50 hover:bg-[#f3eee6]/[0.06] hover:text-[#f3eee6] cursor-pointer disabled:opacity-45"
+                >
+                  <span>
+                    {transitioning ? t.arena.advancing : finishCtaLabel}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : !safetyCeilingReached ? (
+              <p className="text-xs text-[#9e93c4]">
+                {t.arena.minOneArgumentHint}
+              </p>
+            ) : null}
 
             {showStarters && (
               <div className="flex flex-wrap gap-2">
@@ -1154,7 +1205,7 @@ export const DebateArenaPage: React.FC = () => {
               </div>
             )}
 
-            {/* Protected Dual-Mode ArgumentComposer (Typewriter | Standard) */}
+            {/* Protected Dual-Mode ArgumentComposer (Typewriter | Standard) — UNTOUCHED */}
             <ArgumentComposer
               value={draft}
               onChange={setDraft}
@@ -1165,10 +1216,10 @@ export const DebateArenaPage: React.FC = () => {
               maxLength={MAX_CHARS}
               placeholder={
                 safetyCeilingReached
-                  ? 'Round turn limit reached — finish this round to continue.'
+                  ? t.arena.placeholderLimitReached
                   : isSteelman
-                    ? 'Articulate the opposing case at its absolute strongest…'
-                    : 'Make your point clearly and directly…'
+                    ? t.arena.placeholderSteelman
+                    : t.arena.placeholderDebate
               }
             />
           </div>
@@ -1179,21 +1230,18 @@ export const DebateArenaPage: React.FC = () => {
       <Modal
         open={Boolean(warningModal)}
         onClose={() => setWarningModal(null)}
-        title="Your argument is still light"
-        description={
-          warningModal?.message ??
-          'Adding one more substantive turn gives your Thinking Report stronger material to evaluate.'
-        }
+        title={t.arena.warningTitle}
+        description={warningModal?.message ?? t.arena.warningFallback}
       >
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setWarningModal(null)}>
-            Keep arguing
+            {t.arena.keepArguing}
           </Button>
           <Button
             onClick={() => void handleFinishRound(true)}
             disabled={transitioning}
           >
-            Finish anyway
+            {t.arena.finishAnyway}
           </Button>
         </div>
       </Modal>

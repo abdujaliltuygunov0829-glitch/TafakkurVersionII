@@ -7,6 +7,7 @@ const finalizeSql = fs.readFileSync('supabase/migrations/004_finalize_evaluation
 const jobsSql = fs.readFileSync('supabase/migrations/005_evaluation_jobs.sql', 'utf8');
 const ttlSql = fs.readFileSync('supabase/migrations/006_ttl_pruning.sql', 'utf8');
 const expandTopicsSql = fs.readFileSync('supabase/migrations/007_expand_topics.sql', 'utf8');
+const translationsSql = fs.readFileSync('supabase/migrations/008_topic_translations.sql', 'utf8');
 const testSql = fs.readFileSync('supabase/tests/001_schema_rls.sql', 'utf8');
 const rpcTestSql = fs.readFileSync('supabase/tests/002_rpc_and_finalize.sql', 'utf8');
 const jobsTestSql = fs.readFileSync('supabase/tests/003_evaluation_jobs.sql', 'utf8');
@@ -170,6 +171,36 @@ console.log('007_expand_topics.sql =>', {
   has_uuidv7: expandHasUuidV7,
 });
 
+// 3f. Validate 008_topic_translations.sql (90 rows: 45 slugs x 2 Uzbek scripts)
+const trJsonMatches = [...translationsSql.matchAll(/'((?:''|[^'])*)'::jsonb/g)];
+let trBadJson = 0;
+for (const [idx, m] of trJsonMatches.entries()) {
+  const raw = m[1].replace(/''/g, "'");
+  try {
+    JSON.parse(raw);
+  } catch (e) {
+    trBadJson++;
+    console.error('Bad JSON in 008 #' + idx, e.message);
+  }
+}
+const trRows = [...translationsSql.matchAll(/\(\s*'([a-z0-9]+-[a-z0-9-]+)',\s*'(uz-Latn|uz-Cyrl)',\s*'/g)];
+const trLatnSlugs = new Set(trRows.filter(m => m[2] === 'uz-Latn').map(m => m[1]));
+const trCyrlSlugs = new Set(trRows.filter(m => m[2] === 'uz-Cyrl').map(m => m[1]));
+const trHasRls = /alter table public\.topic_translations enable row level security/i.test(translationsSql);
+const trHasOnConflict = /on conflict \(topic_id, locale\) do nothing;/i.test(translationsSql);
+const trHasUuidV7 = /uuidv7/i.test(translationsSql.replace(/--.*/g, ''));
+
+console.log('008_topic_translations.sql =>', {
+  jsonb_blocks: trJsonMatches.length,
+  bad_json: trBadJson,
+  rows: trRows.length,
+  uz_latn_slugs: trLatnSlugs.size,
+  uz_cyrl_slugs: trCyrlSlugs.size,
+  has_rls: trHasRls,
+  has_on_conflict: trHasOnConflict,
+  has_uuidv7: trHasUuidV7,
+});
+
 // 4. Verify plan(N) in pgTAP test files
 const planMatch = testSql.match(/select plan\((\d+)\);/);
 const assertions = [...testSql.matchAll(/select (?:is|throws_ok|lives_ok)\(/g)].length;
@@ -233,6 +264,13 @@ if (expandTopicMatches.length !== 30) errors.push(`Expected 30 topics in 007_exp
 if (uniqueTopicSlugs.size !== allTopicSlugs.length || uniqueTopicSlugs.size !== 45) errors.push(`Expected 45 unique topic slugs across 002+007, got ${uniqueTopicSlugs.size}/${allTopicSlugs.length}`);
 if (!expandHasOnConflict) errors.push('007_expand_topics.sql must use ON CONFLICT (slug) DO NOTHING');
 if (expandHasUuidV7) errors.push('Found uuidv7 in 007_expand_topics.sql');
+if (trBadJson > 0) errors.push(`Found ${trBadJson} invalid JSONB blocks in 008_topic_translations.sql`);
+if (trRows.length !== 90) errors.push(`Expected 90 translation rows in 008_topic_translations.sql, got ${trRows.length}`);
+if (trLatnSlugs.size !== 45) errors.push(`Expected 45 unique uz-Latn slugs in 008, got ${trLatnSlugs.size}`);
+if (trCyrlSlugs.size !== 45) errors.push(`Expected 45 unique uz-Cyrl slugs in 008, got ${trCyrlSlugs.size}`);
+if (!trHasRls) errors.push('008_topic_translations.sql must enable RLS on public.topic_translations');
+if (!trHasOnConflict) errors.push('008_topic_translations.sql must use ON CONFLICT (topic_id, locale) DO NOTHING');
+if (trHasUuidV7) errors.push('Found uuidv7 in 008_topic_translations.sql');
 if (!planMatch || Number(planMatch[1]) !== assertions) errors.push(`pgTAP 001 plan mismatch: plan(${planMatch?.[1]}) vs ${assertions} assertions`);
 if (!rpcPlanMatch || Number(rpcPlanMatch[1]) !== rpcAssertions) errors.push(`pgTAP 002 plan mismatch: plan(${rpcPlanMatch?.[1]}) vs ${rpcAssertions} assertions`);
 if (!jobsPlanMatch || Number(jobsPlanMatch[1]) !== jobsAssertions) errors.push(`pgTAP 003 plan mismatch: plan(${jobsPlanMatch?.[1]}) vs ${jobsAssertions} assertions`);

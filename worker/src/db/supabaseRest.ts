@@ -5,6 +5,7 @@
 
 import type {
   DebatePosition,
+  Locale,
   ThinkingReportDTO,
 } from '../../../shared/types/domain.js';
 import type { FetchLike } from '../ai/openaiCompatClient.js';
@@ -22,6 +23,7 @@ import {
   achievementCatalogIsolateCache,
   activeTopicsIsolateCache,
   ISOLATE_CACHE_TTLS,
+  topicTranslationsIsolateCache,
 } from './isolateCache.js';
 import {
   RepositoryConflictError,
@@ -36,6 +38,7 @@ import {
   type TafakkurRepository,
   type ThinkingProfileRecord,
   type TopicRecord,
+  type TopicTranslationRecord,
   type TurnRecord,
   type UnlockedAchievementView,
   type UserProfileRecord,
@@ -160,6 +163,7 @@ export class SupabaseRestRepository implements TafakkurRepository {
       readonly handle?: string;
       readonly timezone?: string;
       readonly weekly_goal?: number;
+      readonly locale?: Locale;
     },
   ): Promise<UserProfileRecord | null> {
     const body: Record<string, unknown> = {};
@@ -168,16 +172,43 @@ export class SupabaseRestRepository implements TafakkurRepository {
     if (patch.weekly_goal !== undefined) {
       body['training_rhythm_target'] = patch.weekly_goal;
     }
+    if (patch.locale !== undefined) body['locale'] = patch.locale;
 
-    const rows = await this.restRequest<UserProfileRecord[]>(
-      `user_profiles?id=eq.${encodeURIComponent(userId)}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-        extraHeaders: { Prefer: 'return=representation' },
-      },
-    );
-    return rows[0] ?? null;
+    try {
+      const rows = await this.restRequest<UserProfileRecord[]>(
+        `user_profiles?id=eq.${encodeURIComponent(userId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+          extraHeaders: { Prefer: 'return=representation' },
+        },
+      );
+      return rows[0] ?? null;
+    } catch (err) {
+      // Graceful degradation if migration 008 (`user_profiles.locale`) has not been applied yet
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        patch.locale !== undefined &&
+        (msg.includes('PGRST204') || msg.includes('locale'))
+      ) {
+        const fallbackBody = { ...body };
+        delete fallbackBody['locale'];
+        if (Object.keys(fallbackBody).length === 0) {
+          const existing = await this.getUserProfile(userId);
+          return existing ? { ...existing, locale: patch.locale } : null;
+        }
+        const rows = await this.restRequest<UserProfileRecord[]>(
+          `user_profiles?id=eq.${encodeURIComponent(userId)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(fallbackBody),
+            extraHeaders: { Prefer: 'return=representation' },
+          },
+        );
+        return rows[0] ? { ...rows[0], locale: patch.locale } : null;
+      }
+      throw err;
+    }
   }
 
   async getThinkingProfile(
@@ -323,6 +354,60 @@ export class SupabaseRestRepository implements TafakkurRepository {
     return rows[0] ?? null;
   }
 
+  async listTopicTranslations(
+    locale: Locale,
+  ): Promise<ReadonlyMap<string, TopicTranslationRecord>> {
+    if (locale === 'en') {
+      return new Map();
+    }
+
+    const cacheKey = `topic_tr:${this.baseUrl}:${locale}`;
+    if (this.useIsolateCache) {
+      const cached = topicTranslationsIsolateCache.get(cacheKey) as
+        | ReadonlyMap<string, TopicTranslationRecord>
+        | undefined;
+      if (cached) return cached;
+    }
+
+    try {
+      const rows = await this.restRequest<TopicTranslationRecord[]>(
+        `topic_translations?locale=eq.${encodeURIComponent(locale)}&select=topic_id,locale,title,neutral_context,position_a_label,position_b_label,key_concepts_json,is_reviewed`,
+      );
+      const map = new Map<string, TopicTranslationRecord>();
+      for (const r of rows) {
+        map.set(r.topic_id, r);
+      }
+      if (this.useIsolateCache) {
+        topicTranslationsIsolateCache.set(
+          cacheKey,
+          map,
+          ISOLATE_CACHE_TTLS.ACTIVE_TOPICS_MS,
+        );
+      }
+      return map;
+    } catch (err) {
+      // Graceful fallback to English if migration 008 table is not yet applied
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        msg.includes('404') ||
+        msg.includes('PGRST205') ||
+        msg.includes('topic_translations')
+      ) {
+        return new Map();
+      }
+      throw err;
+    }
+  }
+
+  async getTopicTranslation(
+    topicId: string,
+    locale: Locale,
+  ): Promise<TopicTranslationRecord | null> {
+    if (locale === 'en') return null;
+    const map = await this.listTopicTranslations(locale);
+    return map.get(topicId) ?? null;
+  }
+
   async getUserPositionHistoryCounts(
     userId: string,
   ): Promise<Readonly<Record<DebatePosition, number>>> {
@@ -344,19 +429,42 @@ export class SupabaseRestRepository implements TafakkurRepository {
     readonly userId: string;
     readonly topicId: string;
     readonly assignedRound1Position: DebatePosition;
+    readonly locale?: Locale;
   }): Promise<DebateRecord> {
-    const rows = await this.restRequest<DebateRecord[]>('debates', {
-      method: 'POST',
-      body: JSON.stringify({
-        user_id: input.userId,
-        topic_id: input.topicId,
-        assigned_round1_position: input.assignedRound1Position,
-        status: 'INTRO',
-      }),
-      extraHeaders: { Prefer: 'return=representation' },
-    });
-    if (!rows[0]) throw new Error('Failed to create debate.');
-    return rows[0];
+    const requestedLocale: Locale = input.locale ?? 'en';
+    try {
+      const rows = await this.restRequest<DebateRecord[]>('debates', {
+        method: 'POST',
+        body: JSON.stringify({
+          user_id: input.userId,
+          topic_id: input.topicId,
+          assigned_round1_position: input.assignedRound1Position,
+          status: 'INTRO',
+          locale: requestedLocale,
+        }),
+        extraHeaders: { Prefer: 'return=representation' },
+      });
+      if (!rows[0]) throw new Error('Failed to create debate.');
+      return rows[0];
+    } catch (err) {
+      // Graceful fallback if migration 008 (`debates.locale`) has not been applied yet
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('PGRST204') || msg.includes('locale')) {
+        const rows = await this.restRequest<DebateRecord[]>('debates', {
+          method: 'POST',
+          body: JSON.stringify({
+            user_id: input.userId,
+            topic_id: input.topicId,
+            assigned_round1_position: input.assignedRound1Position,
+            status: 'INTRO',
+          }),
+          extraHeaders: { Prefer: 'return=representation' },
+        });
+        if (!rows[0]) throw new Error('Failed to create debate.');
+        return { ...rows[0], locale: requestedLocale };
+      }
+      throw err;
+    }
   }
 
   async listUserDebates(

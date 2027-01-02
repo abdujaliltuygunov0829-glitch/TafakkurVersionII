@@ -3,12 +3,12 @@
 // Signature 3-phase "The Art of Switching" ritual (before -> 1s stillness -> after)
 // with smooth 1400ms full-viewport canvas transition and canonical stance colors:
 //   FOR = Electric Blue (#2f7bff)  <->  AGAINST = Vivid Crimson (#ef233c)
-// Strictly isolated from API/domain layers; respects prefers-reduced-motion.
 // =============================================================================
 
 import { ArrowLeftRight, ArrowRight } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import React, { useEffect, useState } from 'react';
+import { useI18n } from '../i18n/I18nProvider.js';
 import { TafakkurLogo } from './TafakkurLogo.js';
 
 export interface SwitchSequenceProps {
@@ -29,6 +29,7 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
   loading = false,
 }) => {
   const prefersReduced = useReducedMotion();
+  const { t } = useI18n();
   const [phase, setPhase] = useState<'before' | 'stillness' | 'after'>('before');
 
   useEffect(() => {
@@ -39,8 +40,8 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
   }, [phase, prefersReduced]);
 
   const switched = phase !== 'before';
-  const fromWord = wasForPosition ? 'FOR' : 'AGAINST';
-  const toWord = wasForPosition ? 'AGAINST' : 'FOR';
+  const fromWord = wasForPosition ? t.stances.for : t.stances.against;
+  const toWord = wasForPosition ? t.stances.against : t.stances.for;
 
   // Canvas & accent reflect the currently active side in the ritual
   const showingFor = switched ? !wasForPosition : wasForPosition;
@@ -50,8 +51,8 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
     phase === 'stillness' ? 'switch' : showingFor ? 'for' : 'against';
 
   const challengeLine = wasForPosition
-    ? 'Cool. Now destroy it.'
-    : 'Cool. Now build the case for it.';
+    ? t.switchSequence.destroyIt
+    : t.switchSequence.buildCaseForIt;
 
   return (
     <main className={`editorial-canvas ${sideClass}`} data-phase={phase}>
@@ -67,13 +68,13 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
               }
             />
             <span className="hidden border-l border-[#f3eee6]/18 pl-5 text-[10px] tracking-[0.22em] text-[#9e93c4] uppercase lg:inline-block">
-              The Switch
+              {t.switchSequence.label}
             </span>
           </div>
 
           <div
             className="flex shrink-0 items-center gap-1.5"
-            aria-label={switched ? 'Round 2 of 2' : 'Round 1 of 2'}
+            aria-label={t.switchSequence.roundProgressAria(switched ? 2 : 1)}
           >
             <span
               className="h-[2px] w-5 transition-colors duration-700"
@@ -101,7 +102,9 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
         {/* Revealed Topic Callout on Phase "after" */}
         {topicQuestion && phase === 'after' && (
           <div className="editorial-emerge mt-6 max-w-md border-t border-[#f3eee6]/16 pt-3.5 lg:absolute lg:top-28 lg:right-16 lg:mt-0 lg:w-72">
-            <span className="text-xs text-[#9e93c4]">The question</span>
+            <span className="text-xs text-[#9e93c4]">
+              {t.switchSequence.theQuestion}
+            </span>
             <p className="mt-1.5 text-[15px] leading-relaxed text-[#f3eee6]">
               {topicQuestion}
             </p>
@@ -124,20 +127,20 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: 'var(--stance-accent-soft)' }}
                 />
-                <span>Round 1 complete</span>
+                <span>{t.switchSequence.round1Complete}</span>
               </div>
 
-              <h1 className="font-display mt-6 text-[clamp(2.85rem,7vw,4.5rem)] leading-[1.04] font-normal tracking-[-0.03em] text-[#f3eee6]">
-                You argued
+              <h1 className="font-display mt-6 text-[clamp(2.6rem,6.5vw,4.35rem)] leading-[1.04] font-normal tracking-[-0.03em] text-[#f3eee6]">
+                {t.switchSequence.youArgued}
                 <br />
-                <span className="text-[clamp(4.25rem,11vw,8.75rem)] leading-[1.02] tracking-[-0.04em]">
+                <span className="text-[clamp(3.6rem,10vw,8.25rem)] leading-[1.02] tracking-[-0.04em]">
                   {fromWord}
                   <span style={{ color: 'var(--stance-accent-soft)' }}>.</span>
                 </span>
               </h1>
 
-              <p className="font-display mt-5 text-[clamp(1.6rem,3.4vw,2.2rem)] leading-snug text-[#cdc5e8]">
-                Now argue{' '}
+              <p className="font-display mt-5 text-[clamp(1.5rem,3.2vw,2.15rem)] leading-snug text-[#cdc5e8]">
+                {t.switchSequence.nowArguePrefix}{' '}
                 <span className="text-[#f3eee6]">{toWord}.</span>
               </p>
 
@@ -147,7 +150,7 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
               />
 
               <p className="text-[15px] leading-relaxed text-[#cdc5e8]">
-                You can’t repeat your previous argument.
+                {t.switchSequence.cannotRepeat}
               </p>
               <p className="mt-2 max-w-lg text-xs text-[#9e93c4] line-through decoration-[#f3eee6]/30">
                 {previousSideLabel}
@@ -161,14 +164,14 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
                 className="text-sm"
                 style={{ color: 'var(--stance-accent-soft)' }}
               >
-                Your new position
+                {t.switchSequence.yourNewPosition}
               </p>
 
-              <h1 className="font-display mt-4 text-[clamp(3.75rem,12vw,9.25rem)] leading-[1.04] font-normal tracking-[-0.045em] text-[#f3eee6]">
+              <h1 className="font-display mt-4 text-[clamp(3.4rem,10.5vw,8.5rem)] leading-[1.04] font-normal tracking-[-0.045em] text-[#f3eee6]">
                 {toWord}
               </h1>
 
-              <p className="font-display mt-4 text-[clamp(1.7rem,3.4vw,2.3rem)] font-normal text-[#f3eee6]">
+              <p className="font-display mt-4 text-[clamp(1.6rem,3.2vw,2.25rem)] font-normal text-[#f3eee6]">
                 {challengeLine}
               </p>
 
@@ -201,7 +204,7 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
           <div className="mb-5 flex items-center gap-3">
             <span className="h-px flex-1 bg-[#f3eee6]/16" />
             <span className="font-mono-code text-[10px] tracking-[0.2em] text-[#9e93c4] uppercase">
-              {switched ? 'Round 2' : 'The Switch'}
+              {switched ? t.switchSequence.round2Label : t.switchSequence.label}
             </span>
             <span className="h-px flex-1 bg-[#f3eee6]/16" />
           </div>
@@ -209,8 +212,8 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
           <div className="grid items-center gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
             <p className="order-2 text-center text-sm text-[#cdc5e8] lg:order-1 lg:text-left">
               {switched
-                ? 'Same question. Make the strongest case.'
-                : 'Argue it as if you believe it.'}
+                ? t.switchSequence.footerAfter
+                : t.switchSequence.footerBefore}
             </p>
 
             <button
@@ -227,10 +230,10 @@ export const SwitchSequence: React.FC<SwitchSequenceProps> = ({
             >
               <span>
                 {loading
-                  ? 'Entering Round 2…'
+                  ? t.switchSequence.enteringRound2
                   : switched
-                    ? 'Start Round 2'
-                    : 'Switch sides'}
+                    ? t.switchSequence.startRound2
+                    : t.switchSequence.switchSides}
               </span>
               {switched ? (
                 <ArrowRight size={18} strokeWidth={1.6} />

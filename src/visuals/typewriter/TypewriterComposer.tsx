@@ -36,6 +36,7 @@ import {
   type ComposerStance,
   type TypewriterSoundProfile,
 } from './composerPrefs.js';
+import { resolvePaperFeedTransition } from './paperFeedState.js';
 import { typewriterAudio } from './typewriterAudio.js';
 import { useCaretPhysics } from './useCaretPhysics.js';
 import { useVisualViewportInset } from './useVisualViewportInset.js';
@@ -119,6 +120,7 @@ export const TypewriterComposer: React.FC<TypewriterComposerProps> = ({
   const isComposingRef = useRef(false);
   const carriageNormRef = useRef(0.32);
   const prevValueRef = useRef(value);
+  const feedTimerRef = useRef<number | null>(null);
   const userTypingIntentRef = useRef(false);
   const soundMenuRef = useRef<HTMLDivElement | null>(null);
   // One-shot margin bell state per active line (resets on Enter or wrapping back)
@@ -177,22 +179,52 @@ export const TypewriterComposer: React.FC<TypewriterComposerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [focusDesk]);
 
-  // Animate paper-feed-up reset when value clears right after submission
+  // Keep caretIndex clamped to value.length independently so clamping never
+  // cancels the paper feed-out timer.
+  useEffect(() => {
+    setCaretIndex((prevCaret) =>
+      prevCaret > value.length ? value.length : prevCaret,
+    );
+  }, [value.length]);
+
+  // Animate paper-feed-up reset when value clears right after submission,
+  // and immediately show the sheet whenever the user types or pastes.
   useEffect(() => {
     const prev = prevValueRef.current;
     prevValueRef.current = value;
-    if (prev.trim().length > 0 && value.length === 0) {
-      setCaretIndex(0);
-      marginBellRungRef.current = false;
-      if (!prefersReduced) {
-        setFeedingOut(true);
-        const timer = window.setTimeout(() => setFeedingOut(false), 320);
-        return () => window.clearTimeout(timer);
+    const transition = resolvePaperFeedTransition(prev, value, prefersReduced);
+
+    if (transition === 'show') {
+      if (feedTimerRef.current !== null) {
+        window.clearTimeout(feedTimerRef.current);
+        feedTimerRef.current = null;
       }
-    } else if (caretIndex > value.length) {
-      setCaretIndex(value.length);
+      setFeedingOut(false);
+      return;
     }
-  }, [value, caretIndex, prefersReduced]);
+
+    if (transition === 'feed_out') {
+      marginBellRungRef.current = false;
+      setFeedingOut(true);
+      if (feedTimerRef.current !== null) {
+        window.clearTimeout(feedTimerRef.current);
+      }
+      feedTimerRef.current = window.setTimeout(() => {
+        feedTimerRef.current = null;
+        setFeedingOut(false);
+      }, 320);
+    }
+  }, [value, prefersReduced]);
+
+  // Clear any pending feed-out timer on unmount
+  useEffect(() => {
+    return () => {
+      if (feedTimerRef.current !== null) {
+        window.clearTimeout(feedTimerRef.current);
+        feedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Keep textarea height synced to full text so vertical scrolling is driven by --paper-y
   useLayoutEffect(() => {

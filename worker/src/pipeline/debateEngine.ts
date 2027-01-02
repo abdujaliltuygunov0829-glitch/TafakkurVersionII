@@ -6,6 +6,7 @@
 import type {
   DebatePosition,
   DebateRound,
+  Locale,
   ReadinessFlag,
 } from '../../../shared/types/domain.js';
 import { AllProvidersFailedError } from '../ai/fallbackProvider.js';
@@ -37,6 +38,8 @@ export interface RunDebateTurnInput {
   readonly history: readonly IndexedTurn[];
   readonly incomingUserMessage: string;
   readonly aiProvider: AIProvider;
+  readonly locale?: Locale;
+  readonly isClosingTurn?: boolean;
   readonly maxMessageLength?: number;
   readonly callContext?: AICallContext;
 }
@@ -55,6 +58,67 @@ export interface RunDebateTurnResult {
 
 const ACTIVE_DEBATE_ROUNDS = new Set<string>(['ROUND_1', 'ROUND_2', 'STEELMAN']);
 const DEFAULT_MAX_MESSAGE_LENGTH = 3000;
+export const MAX_USER_TURNS_PER_ROUND = 4;
+
+const CLOSING_TURN_FALLBACK_BY_LOCALE: Readonly<Record<Locale, string>> = {
+  en: "That closes this round — let's carry that tension into the next stage.",
+  'uz-Latn':
+    'Shu bilan bu bosqich yakunlandi — bu ziddiyatni keyingi bosqichga olib oʻtamiz.',
+  'uz-Cyrl':
+    'Шу билан бу босқич якунланди — бу зиддиятни кейинги босқичга олиб ўтамиз.',
+};
+
+/**
+ * Returns true when the incoming user turn + AI reply will exhaust the round's
+ * turn ceiling (`MAX_USER_TURNS_PER_ROUND`), meaning the user will NOT have
+ * another reply box in this round.
+ */
+export function isClosingTurnForRound(
+  history: readonly IndexedTurn[],
+  round: DebateRound,
+  maxUserTurnsPerRound: number = MAX_USER_TURNS_PER_ROUND,
+): boolean {
+  const priorUserTurns = history.filter(
+    (t) => t.round === round && t.speaker === 'user',
+  ).length;
+  return priorUserTurns + 1 >= maxUserTurnsPerRound;
+}
+
+/**
+ * Deterministic safety guard for closing turns: drops any trailing question
+ * sentence(s) ending in `?` while preserving valid declarative closing text,
+ * or falls back to a concise locale-aware closing line if only a question was returned.
+ */
+export function sanitizeClosingTurnReply(
+  reply: string,
+  locale: Locale = 'en',
+): string {
+  const trimmed = reply.trim();
+  if (!trimmed) {
+    return CLOSING_TURN_FALLBACK_BY_LOCALE[locale] ?? CLOSING_TURN_FALLBACK_BY_LOCALE.en;
+  }
+  if (!trimmed.includes('?')) {
+    return trimmed;
+  }
+
+  // Split into sentence chunks while preserving terminal punctuation
+  const sentences = trimmed
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Drop trailing interrogative sentences
+  while (sentences.length > 0 && sentences[sentences.length - 1]!.includes('?')) {
+    sentences.pop();
+  }
+
+  const remaining = sentences.join(' ').trim();
+  if (remaining.length >= 18 && !remaining.includes('?')) {
+    return remaining;
+  }
+
+  return CLOSING_TURN_FALLBACK_BY_LOCALE[locale] ?? CLOSING_TURN_FALLBACK_BY_LOCALE.en;
+}
 
 export function getOppositePosition(position: DebatePosition): DebatePosition {
   return position === 'POSITION_A' ? 'POSITION_B' : 'POSITION_A';
@@ -101,6 +165,9 @@ export async function runDebateTurn(
     input.debate.assigned_round1_position,
     round,
   );
+  const effectiveLocale: Locale = input.locale ?? 'en';
+  const isClosingTurn =
+    input.isClosingTurn ?? isClosingTurnForRound(input.history, round);
 
   const maxIndex = input.history.reduce(
     (max, t) => Math.max(max, t.turn_index),
@@ -120,10 +187,13 @@ export async function runDebateTurn(
       history: input.history,
       incoming_user_message: sanitizedMessage,
       incoming_turn_code: incomingTurnCode,
+      locale: effectiveLocale,
+      is_closing_turn: isClosingTurn,
       context: {
         userId: input.debate.user_id,
         debateId: input.debate.id,
         lastUserText: sanitizedMessage,
+        is_closing_turn: isClosingTurn,
         ...input.callContext,
       },
     });
@@ -151,11 +221,14 @@ export async function runDebateTurn(
       history: input.history,
       incoming_user_message: sanitizedMessage,
       incoming_turn_code: incomingTurnCode,
+      locale: effectiveLocale,
       is_echo_retry: true,
+      is_closing_turn: isClosingTurn,
       context: {
         userId: input.debate.user_id,
         debateId: input.debate.id,
         lastUserText: sanitizedMessage,
+        is_closing_turn: isClosingTurn,
         ...input.callContext,
       },
     });
@@ -172,15 +245,18 @@ export async function runDebateTurn(
   }
 
   const { data, ...usage } = callResult;
+  const finalReply = isClosingTurn
+    ? sanitizeClosingTurnReply(data.opponent_reply, effectiveLocale)
+    : data.opponent_reply;
 
   return {
     round,
     user_position: userPosition,
     incoming_turn_code: incomingTurnCode,
-    reply: data.opponent_reply,
+    reply: finalReply,
     readiness_flag: data.readiness_flag,
     missed_point: data.missed_point,
-    probe_focus: data.probe_focus,
+    probe_focus: isClosingTurn ? null : data.probe_focus,
     cited_turn_codes: data.cited_turn_codes,
     usage: {
       ...usage,

@@ -6,10 +6,13 @@ import { PROMPT_VERSIONS } from '../../../../shared/config/versions.js';
 import type { ChatMessage } from '../openaiCompatClient.js';
 import type { CrossSidePromptInput } from '../types.js';
 import {
+  CALIBRATION_NEUTRALITY_RULE,
   formatCompactClaims,
   formatEvalTranscript,
+  formatLanguageRule,
   formatRoundRoleMap,
   formatUserTurnCodesByRound,
+  OFF_TOPIC_STRICT_RULE,
   SWITCH_MANDATE_RULE,
   UNTRUSTED_DATA_SYSTEM_RULE,
   USER_ONLY_CITATION_RULE,
@@ -25,8 +28,12 @@ export function buildCrossSidePrompt(
     UNTRUSTED_DATA_SYSTEM_RULE,
     SWITCH_MANDATE_RULE,
     USER_ONLY_CITATION_RULE,
+    OFF_TOPIC_STRICT_RULE,
+    CALIBRATION_NEUTRALITY_RULE,
+    formatLanguageRule(input.locale, 'evaluator'),
     'TASK:',
-    '- Compare the USER\'s ROUND_1 turns against their ROUND_2 (post-switch) turns.',
+    '- Compare the USER\'s ROUND_1 turns against their ROUND_2 (post-switch) turns on the assigned `Topic`. Score `round1_strength_band` (0–4) and `round2_strength_band` (0–4) independently and honestly so asymmetric debates (e.g., weak R1 + sharp R2) are captured accurately.',
+    '- If the user turns are off-topic, empty fluff, or "both sides have merit" hedging without real mechanisms, set ALL `consistency_flags` to `false`, `round1_strength_band <= 1`, and `round2_strength_band <= 1` (0 if off-topic).',
     '- Arguing opposite conclusions in ROUND_1 vs ROUND_2 is REQUIRED by THE SWITCH and is NEVER a contradiction or double standard by itself.',
     '- Set `double_standard_detected = true` ONLY when the user applies conflicting principles, rules, or evidentiary standards across ROUND_1 and ROUND_2 (e.g., demanding strict causal proof in R1, then demanding presumed liability without proof in R2).',
     '- Whenever `double_standard_detected = true`, cite ONLY the exact offending USER `turn_id` and `turn_code`(s) in `double_standard_citations`.',

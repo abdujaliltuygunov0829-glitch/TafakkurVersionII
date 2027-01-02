@@ -256,13 +256,12 @@ export interface SoftWarningResult {
 const MIN_RECOMMENDED_WORDS_PER_ROUND = 25;
 const HIGH_OVERLAP_THRESHOLD = 0.65;
 
+const APOSTROPHE_VARIANTS_RE = /['\u2018\u2019\u02BB\u02BC`\u02B9\u02CA\u00B4]/g;
+
 function tokenizeForOverlap(text: string): Set<string> {
-  const tokens = text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((tok) => tok.length >= 3);
-  return new Set(tokens);
+  const normalized = text.toLowerCase().replace(APOSTROPHE_VARIANTS_RE, "'");
+  const matches = normalized.match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
+  return new Set(matches.filter((tok) => tok.length >= 3));
 }
 
 export function computeLexicalOverlap(textA: string, textB: string): number {

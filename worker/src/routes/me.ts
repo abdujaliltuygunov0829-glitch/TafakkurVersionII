@@ -5,6 +5,7 @@
 
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { SUPPORTED_LOCALES } from '../../../shared/types/domain.js';
 import {
   RepositoryConflictError,
   type TafakkurRepository,
@@ -30,12 +31,14 @@ const updatePreferencesSchema = z
       .optional(),
     timezone: z.string().trim().min(1).max(64).optional(),
     weekly_goal: z.number().int().min(1).max(7).optional(),
+    locale: z.enum(SUPPORTED_LOCALES).optional(),
   })
   .refine(
     (v) =>
       v.handle !== undefined ||
       v.timezone !== undefined ||
-      v.weekly_goal !== undefined,
+      v.weekly_goal !== undefined ||
+      v.locale !== undefined,
     { message: 'At least one preference field must be provided.' },
   );
 
@@ -83,6 +86,7 @@ export function createMeRoutes(
         handle: profile.handle,
         weekly_goal: profile.training_rhythm_target,
         timezone: profile.timezone,
+        locale: profile.locale ?? 'en',
         onboarding_completed: profile.onboarding_completed,
         created_at: profile.created_at,
       },
@@ -130,6 +134,7 @@ export function createMeRoutes(
           handle: updated.handle,
           weekly_goal: updated.training_rhythm_target,
           timezone: updated.timezone,
+          locale: updated.locale ?? 'en',
           onboarding_completed: updated.onboarding_completed,
           updated_at: updated.updated_at,
         },

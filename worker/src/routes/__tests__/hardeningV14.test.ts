@@ -91,6 +91,50 @@ describe('backend-v1.4 hardening', () => {
     expect(evilGet.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 
+  it('allows single-label Cloudflare Pages deployment preview subdomains when explicitly configured, and rejects spoofed or overly broad wildcards', async () => {
+    const repo = new InMemoryTafakkurRepository({ logUsageToConsole: false });
+    const app = createApp({ getRepo: () => repo });
+    const previewEnv = {
+      ENVIRONMENT: 'local',
+      DEV_NO_DB: 'true',
+      ALLOWED_ORIGINS:
+        'https://tafakkur-app-4fe.pages.dev,https://*.tafakkur-app-4fe.pages.dev,https://*.pages.dev,http://localhost:5173',
+    } as WorkerBindings;
+
+    const previewOrigin = 'https://5a2bcd45.tafakkur-app-4fe.pages.dev';
+    const optOk = await app.request(
+      'http://127.0.0.1:8787/api/topics/daily',
+      { method: 'OPTIONS', headers: { Origin: previewOrigin } },
+      previewEnv,
+    );
+    expect(optOk.status).toBe(204);
+    expect(optOk.headers.get('Access-Control-Allow-Origin')).toBe(previewOrigin);
+
+    const getOk = await app.request(
+      'http://127.0.0.1:8787/api/health',
+      { method: 'GET', headers: { Origin: previewOrigin } },
+      previewEnv,
+    );
+    expect(getOk.status).toBe(200);
+    expect(getOk.headers.get('Access-Control-Allow-Origin')).toBe(previewOrigin);
+
+    for (const badOrigin of [
+      'https://evil-tafakkur-app-4fe.pages.dev',
+      'https://a.b.tafakkur-app-4fe.pages.dev',
+      'http://5a2bcd45.tafakkur-app-4fe.pages.dev',
+      'https://other-project.pages.dev',
+      'https://evil.example',
+    ]) {
+      const optBad = await app.request(
+        'http://127.0.0.1:8787/api/topics/daily',
+        { method: 'OPTIONS', headers: { Origin: badOrigin } },
+        previewEnv,
+      );
+      expect(optBad.status).toBe(403);
+      expect(optBad.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    }
+  });
+
   it('rejects oversized mutating requests (> 32 KB) with HTTP 413, CORS, and X-Request-Id (with or without Content-Length)', async () => {
     const repo = new InMemoryTafakkurRepository({ logUsageToConsole: false });
     const app = createApp({ getRepo: () => repo });

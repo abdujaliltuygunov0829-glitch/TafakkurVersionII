@@ -17,7 +17,7 @@ enabled = true
 ENVIRONMENT = "production"
 AI_PROVIDER_ORDER = "gemini,groq,openrouter"
 EVAL_PIPELINE_MODE = "sequential_throttled"
-ALLOWED_ORIGIN = "http://localhost:5173"
+ALLOWED_ORIGINS = "https://tafakkur-app-4fe.pages.dev,https://*.tafakkur-app-4fe.pages.dev,http://localhost:5173"
 
 [triggers]
 # Daily 03:00 UTC cleanup of expired rate_limits & stale ABANDONED debates

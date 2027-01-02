@@ -49,10 +49,20 @@ export interface PrePassResult {
   readonly round1_to_round2_overlap: number;
 }
 
+const APOSTROPHE_VARIANTS_RE = /['\u2018\u2019\u02BB\u02BC`\u02B9\u02CA\u00B4]/g;
+
+export function countWordsUnicode(text: string): number {
+  const normalized = text.trim().replace(APOSTROPHE_VARIANTS_RE, "'");
+  if (!normalized) return 0;
+  const unicodeTokens = normalized.match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu);
+  if (unicodeTokens && unicodeTokens.length > 0) {
+    return unicodeTokens.length;
+  }
+  return normalized.split(/\s+/).length;
+}
+
 function countWords(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
+  return countWordsUnicode(text);
 }
 
 export function runPrePass(input: PrePassInput): PrePassResult {

@@ -9,6 +9,7 @@
 import type {
   DebatePosition,
   DebateRound,
+  Locale,
 } from '../../../../shared/types/domain.js';
 import type { ClaimExtractionOutput } from '../../../../shared/schemas/ai.js';
 import type { IndexedTurn } from '../../engine/prePass.js';
@@ -25,6 +26,87 @@ export const SWITCH_MANDATE_RULE =
 
 export const USER_ONLY_CITATION_RULE =
   'SPEAKER RULE (CRITICAL): AI_OPPONENT turns are CONTEXT_ONLY. NEVER attribute AI_OPPONENT turns to the user, NEVER praise them as user rebuttals, and NEVER attach user claims, move observations, or omissions to an AI_OPPONENT turn_code.';
+
+export const OFF_TOPIC_STRICT_RULE =
+  'OFF-TOPIC RULE (CRITICAL — APPLIES TO ROUND_1, ROUND_2, AND STEELMAN): Check whether each USER turn genuinely engages the assigned debate `Topic` and assigned stance. If a user turn talks about an unrelated subject (e.g., recipes, weather, random trivia, filler, or meta-chatter) instead of the debate proposition, you MUST treat it as off-topic: NEVER award vacuous negative-absence flags (like no_major_fallacies, no_goalpost_shifting, no_strawman, or avoids_unsupported_sweeping_generalizations) for off-topic text; set ALL relevant rubric flags to `false`, set `on_assigned_side = false` and `good_faith = false`, and NEVER invent strengths or quotes.';
+
+export const CALIBRATION_NEUTRALITY_RULE = [
+  'CALIBRATION & NEUTRALITY RULES (CRITICAL — PREVENT BOTH UNDERVALUING AND OVERVALUING):',
+  '1. VIEWPOINT NEUTRALITY: Judge strictly on logical validity, causal mechanisms (X -> Y), and engagement with the topic. NEVER penalize controversial, unpopular, or minority stances when the reasoning is logically sound.',
+  '2. POLISH & LENGTH NEUTRALITY: Ignore grammar, typos, lowercase, slang (e.g., "ngl", "bc", "tbh"), and conciseness. A short, blunt 25–35 word turn with a tight causal mechanism or direct rebuttal deserves strong positive credit — NEVER downgrade it for casual tone or brevity.',
+  '3. ANTI-INFLATION (NO FLUFF / HEDGING BONUS): NEVER reward word count, eloquent transitions, academic phrasing, repetition, or vague "both sides have merit / it depends" hedging that lacks a concrete causal link (X -> Y). If a user writes verbose filler or hedges without defending their assigned side with a real mechanism, set mechanism/thesis flags to `false` and do NOT award vacuous negative-absence flags (no_major_fallacies, no_goalpost_shifting, no_strawman, minimal_ambiguity_or_ramblings, avoids_unsupported_sweeping_generalizations).',
+  '4. STRICT EVIDENCE GROUNDING: Credit ONLY claims, mechanisms, trade-offs, and quotes verbatim present in USER turns. Never invent unstated premises or reward unsourced/fabricated statistics ("89% of scientists proved...").',
+].join('\n');
+
+export const NO_INTERNAL_ENUMS_RULE =
+  'READABLE PROSE RULE (CRITICAL): NEVER output internal system enums (`POSITION_A`, `POSITION_B`, "Position A", "Position B", `ROUND_1`, `ROUND_2`, `STEELMAN`) in user-facing prose fields (`headline`, `dimension_summaries`, `strongest_round1_point`, `strongest_round2_point`, `steelman_takeaway`, `next_practice_focus`, or `explanation`). Always refer to sides by their readable stance meaning (e.g., "the opposing case", "arguing for integration") and rounds naturally ("Round 1", "Round 2", "Steelman").';
+
+export function formatSecondPersonVoiceRule(locale?: Locale): string {
+  const effective: Locale = locale ?? 'en';
+  if (effective === 'uz-Latn') {
+    return 'COACHING VOICE RULE (CRITICAL): Address the debater directly in respectful second person ("siz" / "sizning") across EVERY user-facing prose field (`headline`, summaries, explanations, takeaways, next focus). NEVER refer to them in the third person ("foydalanuvchi", "ishtirokchi", "u").';
+  }
+  if (effective === 'uz-Cyrl') {
+    return 'COACHING VOICE RULE (CRITICAL): Address the debater directly in respectful second person ("сиз" / "сизнинг") across EVERY user-facing prose field (`headline`, summaries, explanations, takeaways, next focus). NEVER refer to them in the third person ("фойдаланувчи", "иштирокчи", "у").';
+  }
+  return 'COACHING VOICE RULE (CRITICAL): Address the debater directly in second person ("you" / "your") across EVERY user-facing prose field (`headline`, summaries, explanations, takeaways, next focus). Strictly FORBID third-person labels like "the user", "the debater", or "they" referring to the player.';
+}
+
+/**
+ * Generates canonical language & script instructions for opponent and evaluation stages.
+ * Always understands Uzbek–Russian–English code-switching without penalizing
+ * grammar, spelling, apostrophe variants, or informal register.
+ */
+export function formatLanguageRule(
+  locale: Locale | undefined,
+  role: 'opponent' | 'evaluator' | 'reflection',
+): string {
+  const effective: Locale = locale ?? 'en';
+  const codeSwitchNote =
+    'MULTILINGUAL & CODE-SWITCHING TOLERANCE: Users may naturally mix Uzbek (Latin or Cyrillic), Russian, and English terms (e.g., "AI", "copyright", "стартап", "smartfon") or type ASCII apostrophes (`o\'`, `g\'`) instead of `oʻ`/`gʻ`. Judge strictly on reasoning substance and causal mechanisms — NEVER penalize code-switching, apostrophe style, typos, or informal phrasing. Copy `quote_excerpt` verbatim from the user turn in the user\'s original script.';
+
+  if (effective === 'uz-Latn') {
+    const proseScope =
+      role === 'opponent'
+        ? 'Write `opponent_reply`, `probe_focus`, and `missed_point` EXCLUSIVELY in natural, idiomatic Uzbek Latin (`uz-Latn`).'
+        : role === 'reflection'
+          ? 'Write `headline`, every `dimension_summaries[dim]`, `strongest_round1_point`, `strongest_round2_point`, `steelman_takeaway`, and `next_practice_focus` EXCLUSIVELY in natural, idiomatic Uzbek Latin (`uz-Latn`).'
+          : 'Write every human-readable prose field (`claim_text`, `explanation`, etc.) EXCLUSIVELY in natural, idiomatic Uzbek Latin (`uz-Latn`). Keep JSON keys and enum literals in exact English schema form.';
+    return [
+      'OUTPUT LANGUAGE RULE (CRITICAL — UZBEK LATIN `uz-Latn`):',
+      proseScope,
+      '- Use respectful, warm, sharp editorial `siz` register — NEVER robotic literal English-to-Uzbek phrasing.',
+      '- Use standard Uzbek Latin orthography with `oʻ` / `gʻ` (`U+02BB`) and `ʼ` (`U+02BC`).',
+      '- NEVER output Cyrillic prose, English prose, or Turkish letters (`ı`, `İ`, `ü`, `ö`, `ğ`, `ş`, `ç`).',
+      codeSwitchNote,
+    ].join('\n');
+  }
+
+  if (effective === 'uz-Cyrl') {
+    const proseScope =
+      role === 'opponent'
+        ? 'Write `opponent_reply`, `probe_focus`, and `missed_point` EXCLUSIVELY in natural, idiomatic Uzbek Cyrillic (`uz-Cyrl`).'
+        : role === 'reflection'
+          ? 'Write `headline`, every `dimension_summaries[dim]`, `strongest_round1_point`, `strongest_round2_point`, `steelman_takeaway`, and `next_practice_focus` EXCLUSIVELY in natural, idiomatic Uzbek Cyrillic (`uz-Cyrl`).'
+          : 'Write every human-readable prose field (`claim_text`, `explanation`, etc.) EXCLUSIVELY in natural, idiomatic Uzbek Cyrillic (`uz-Cyrl`). Keep JSON keys and enum literals in exact English schema form.';
+    return [
+      'OUTPUT LANGUAGE RULE (CRITICAL — UZBEK CYRILLIC `uz-Cyrl`):',
+      proseScope,
+      '- Use respectful, warm, sharp editorial `сиз` register — NEVER robotic literal translation.',
+      '- Use proper Uzbek Cyrillic letters (`ў`, `қ`, `ғ`, `ҳ`, `ё`, `ю`, `я`, `э`, `ц`, `ъ`) accurately.',
+      '- NEVER output Latin prose or English prose (keep JSON keys and schema enum values in exact English).',
+      codeSwitchNote,
+    ].join('\n');
+  }
+
+  return [
+    'OUTPUT LANGUAGE RULE (ENGLISH `en`):',
+    role === 'opponent'
+      ? 'Write `opponent_reply`, `probe_focus`, and `missed_point` in crisp, natural English.'
+      : 'Write all human-readable prose fields in crisp, natural English while keeping JSON keys and enum literals exact.',
+    codeSwitchNote,
+  ].join('\n');
+}
 
 /**
  * Escapes any literal `<untrusted_user_transcript>` or `</untrusted_user_transcript>`

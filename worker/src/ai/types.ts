@@ -18,6 +18,7 @@ import type {
   DebatePosition,
   DebateRound,
   ExitReason,
+  Locale,
   PipelineStage,
   SkillBand,
   SkillDimension,
@@ -141,6 +142,7 @@ export interface AICallContext {
   readonly validTurnCodes?: readonly string[];
   readonly validTurnIds?: readonly string[];
   readonly lastUserText?: string;
+  readonly is_closing_turn?: boolean;
 }
 
 export interface TopicPromptContext {
@@ -165,7 +167,9 @@ export interface DebateTurnPromptInput {
   readonly history: readonly IndexedTurn[];
   readonly incoming_user_message: string;
   readonly incoming_turn_code: string;
+  readonly locale?: Locale;
   readonly is_echo_retry?: boolean;
+  readonly is_closing_turn?: boolean;
   readonly context?: AICallContext;
 }
 
@@ -173,6 +177,7 @@ export interface ClaimExtractionPromptInput {
   readonly topic: TopicPromptContext;
   readonly assigned_round1_position: DebatePosition;
   readonly indexed_turns: readonly IndexedTurn[];
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 
@@ -181,6 +186,7 @@ export interface EvalLogicPromptInput {
   readonly assigned_round1_position: DebatePosition;
   readonly indexed_turns: readonly IndexedTurn[];
   readonly claims: ClaimExtractionOutput;
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 
@@ -189,6 +195,7 @@ export interface EvalEvidencePromptInput {
   readonly assigned_round1_position?: DebatePosition;
   readonly indexed_turns: readonly IndexedTurn[];
   readonly claims: ClaimExtractionOutput;
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 
@@ -197,6 +204,7 @@ export interface EvalPushbackPromptInput {
   readonly assigned_round1_position: DebatePosition;
   readonly indexed_turns: readonly IndexedTurn[];
   readonly claims: ClaimExtractionOutput;
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 
@@ -205,6 +213,7 @@ export interface EvalPerspectivePromptInput {
   readonly assigned_round1_position: DebatePosition;
   readonly indexed_turns: readonly IndexedTurn[];
   readonly claims: ClaimExtractionOutput;
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 
@@ -213,6 +222,7 @@ export interface CrossSidePromptInput {
   readonly assigned_round1_position: DebatePosition;
   readonly indexed_turns: readonly IndexedTurn[];
   readonly claims: ClaimExtractionOutput;
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 
@@ -224,6 +234,7 @@ export interface ReflectionWriterPromptInput {
   readonly annotations: readonly PersistedAnnotationRecord[];
   readonly round_exit_reasons: Readonly<Record<DebateRound, ExitReason | null>>;
   readonly cross_side: CrossSideOutput;
+  readonly locale?: Locale;
   readonly context?: AICallContext;
 }
 

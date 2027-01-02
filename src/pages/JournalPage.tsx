@@ -1,15 +1,20 @@
 // =============================================================================
 // src/pages/JournalPage.tsx — Dedicated Editorial Journal (/journal)
 // Displays completed Thinking Reports, active in-progress sessions, and paused
-// debates from GET /api/debates using real `topic_title` (never raw UUIDs).
+// debates with localized relative dates, sliding `layoutId` filter pills, and
+// card-to-page spatial morphs into /debates/:id/report and /debates/:id.
 // =============================================================================
 
 import { AlertTriangle, ArrowRight, Play, RotateCcw } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { DebateStatus } from '../../shared/types/domain.js';
+import { useSpatialNav } from '../components/SpatialMotion.js';
+import { useI18n } from '../i18n/I18nProvider.js';
 import { apiClient, apiSwrCache, isAbortError } from '../lib/api/client.js';
 import type { DebateSummaryItem } from '../lib/api/types.js';
+import { PILL_TRANSITION, SPATIAL_DURATIONS } from '../lib/spatialNav.js';
 
 type FilterTab = 'all' | 'active' | 'completed' | 'paused';
 
@@ -22,43 +27,14 @@ const ACTIVE_STATUSES = new Set<DebateStatus>([
   'EVALUATING',
 ]);
 
-function formatJournalDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const diffDays = Math.floor((Date.now() - date.getTime()) / 86_400_000);
-  if (diffDays <= 0) return 'Today';
-  if (diffDays === 1) return 'Yesterday';
-  if (diffDays < 7) return `${diffDays} days ago`;
-  return date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function summarizeEntry(d: DebateSummaryItem): string {
-  if (d.status === 'COMPLETE' || d.status === 'REFLECTION') {
-    const order =
-      d.assigned_round1_position === 'POSITION_A'
-        ? 'Argued FOR, then AGAINST'
-        : 'Argued AGAINST, then FOR';
-    return d.status === 'REFLECTION'
-      ? `${order} · Thinking Report ready`
-      : `${order} · Completed`;
-  }
-  if (d.status === 'ABANDONED') {
-    return 'Paused session — resume whenever you are ready.';
-  }
-  if (d.status === 'EVALUATING') {
-    return 'Evaluation in progress — open to finish your Thinking Report.';
-  }
-  return `In progress · ${d.status.replace('_', ' ')}`;
-}
-
 export const JournalPage: React.FC = () => {
   const navigate = useNavigate();
+  const { locale, t, formatRelativeDate } = useI18n();
+  const { navigateFromCard } = useSpatialNav();
+  const prefersReduced = useReducedMotion();
+
   const cached = apiSwrCache.peek<{ debates: readonly DebateSummaryItem[] }>(
-    'debates:50:0',
+    `debates:50:0:${locale}`,
   );
 
   const [debates, setDebates] = useState<readonly DebateSummaryItem[]>(
@@ -74,8 +50,9 @@ export const JournalPage: React.FC = () => {
     async (options?: { signal?: AbortSignal; forceRefresh?: boolean }) => {
       const runId = ++loadRunRef.current;
       const hasCached = Boolean(
-        apiSwrCache.peek<{ debates: readonly DebateSummaryItem[] }>('debates:50:0')
-          ?.data,
+        apiSwrCache.peek<{ debates: readonly DebateSummaryItem[] }>(
+          `debates:50:0:${locale}`,
+        )?.data,
       );
       if (!hasCached || options?.forceRefresh) {
         setLoading(true);
@@ -85,6 +62,7 @@ export const JournalPage: React.FC = () => {
         const res = await apiClient.listDebates(50, 0, {
           signal: options?.signal,
           forceRefresh: options?.forceRefresh,
+          locale,
         });
         if (options?.signal?.aborted || loadRunRef.current !== runId) return;
         setDebates(res.debates);
@@ -96,16 +74,14 @@ export const JournalPage: React.FC = () => {
         ) {
           return;
         }
-        setError(
-          err instanceof Error ? err.message : 'Could not load your Journal.',
-        );
+        setError(err instanceof Error ? err.message : t.journal.loadError);
       } finally {
         if (!options?.signal?.aborted && loadRunRef.current === runId) {
           setLoading(false);
         }
       }
     },
-    [],
+    [locale, t.journal.loadError],
   );
 
   useEffect(() => {
@@ -114,9 +90,38 @@ export const JournalPage: React.FC = () => {
     return () => controller.abort();
   }, [loadJournal]);
 
-  const handleOpen = async (d: DebateSummaryItem) => {
+  const summarizeEntry = (d: DebateSummaryItem): string => {
     if (d.status === 'COMPLETE' || d.status === 'REFLECTION') {
-      navigate(`/debates/${d.id}/report`);
+      const order =
+        d.assigned_round1_position === 'POSITION_A'
+          ? t.journal.arguedForThenAgainst
+          : t.journal.arguedAgainstThenFor;
+      return d.status === 'REFLECTION'
+        ? `${order} · ${t.journal.reportReadySuffix}`
+        : `${order} · ${t.journal.completedSuffix}`;
+    }
+    if (d.status === 'ABANDONED') {
+      return t.journal.pausedSummary;
+    }
+    if (d.status === 'EVALUATING') {
+      return t.journal.evaluatingSummary;
+    }
+    const stageLabel =
+      t.debate.stageLabels[d.status] ?? d.status.replace('_', ' ');
+    return t.journal.inProgressSummary(stageLabel);
+  };
+
+  const handleOpen = async (
+    d: DebateSummaryItem,
+    rowElement: HTMLElement | null,
+  ) => {
+    const spatialId = `journal-debate-${d.id}`;
+    if (d.status === 'COMPLETE' || d.status === 'REFLECTION') {
+      navigateFromCard(`/debates/${d.id}/report`, {
+        spatialId,
+        element: rowElement,
+        title: d.topic_title ?? undefined,
+      });
       return;
     }
     if (d.status === 'ABANDONED') {
@@ -124,17 +129,23 @@ export const JournalPage: React.FC = () => {
       setError(null);
       try {
         await apiClient.resumeDebate(d.id);
-        navigate(`/debates/${d.id}`);
+        navigateFromCard(`/debates/${d.id}`, {
+          spatialId,
+          element: rowElement,
+          title: d.topic_title ?? undefined,
+        });
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Unable to resume this session.',
-        );
+        setError(err instanceof Error ? err.message : t.journal.resumeError);
       } finally {
         setResumingId(null);
       }
       return;
     }
-    navigate(`/debates/${d.id}`);
+    navigateFromCard(`/debates/${d.id}`, {
+      spatialId,
+      element: rowElement,
+      title: d.topic_title ?? undefined,
+    });
   };
 
   const filtered = debates.filter((d) => {
@@ -155,50 +166,64 @@ export const JournalPage: React.FC = () => {
     paused: debates.filter((d) => d.status === 'ABANDONED').length,
   };
 
+  const pillTransition = prefersReduced
+    ? { duration: SPATIAL_DURATIONS.reducedSec }
+    : PILL_TRANSITION;
+
   return (
     <div className="mx-auto max-w-[1080px] px-6 py-7 sm:px-10 lg:py-12">
       <header className="pb-8 lg:pb-12">
         <h1 className="font-display text-4xl font-normal tracking-[-0.02em] text-[#f3eee6] sm:text-5xl">
-          Journal
+          {t.journal.title}
         </h1>
       </header>
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.35fr)] lg:gap-20">
-        {/* Sticky Editorial Intro & Filter Column */}
+        {/* Sticky Editorial Intro & Sliding-Pill Filter Column */}
         <aside className="lg:sticky lg:top-12 lg:self-start">
           <p className="text-[15px] leading-relaxed text-[#cdc5e8]">
-            Come back to any question later and see how your reasoning shifted
-            across both sides.
+            {t.journal.intro}
           </p>
 
           <div
             role="tablist"
-            aria-label="Filter journal entries"
+            aria-label={t.journal.filterAria}
             className="mt-6 flex flex-wrap gap-2"
           >
             {(
               [
-                ['all', `All (${counts.all})`],
-                ['active', `In progress (${counts.active})`],
-                ['completed', `Completed (${counts.completed})`],
-                ['paused', `Paused (${counts.paused})`],
+                ['all', t.journal.filterAll(counts.all)],
+                ['active', t.journal.filterActive(counts.active)],
+                ['completed', t.journal.filterCompleted(counts.completed)],
+                ['paused', t.journal.filterPaused(counts.paused)],
               ] as const
-            ).map(([tabId, label]) => (
-              <button
-                key={tabId}
-                type="button"
-                role="tab"
-                aria-selected={filter === tabId}
-                onClick={() => setFilter(tabId)}
-                className={`rounded-full border px-3.5 py-1.5 text-xs transition cursor-pointer ${
-                  filter === tabId
-                    ? 'border-[#f3eee6] bg-[#f3eee6] font-medium text-[#1d0857]'
-                    : 'border-[#f3eee6]/20 text-[#cdc5e8] hover:border-[#f3eee6]/45 hover:text-[#f3eee6]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([tabId, label]) => {
+              const active = filter === tabId;
+              return (
+                <button
+                  key={tabId}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(tabId)}
+                  className={`relative rounded-full border px-3.5 py-1.5 text-xs transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#f3eee6] font-medium text-[#1d0857]'
+                      : 'border-[#f3eee6]/20 text-[#cdc5e8] hover:border-[#f3eee6]/45 hover:text-[#f3eee6]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="journal-filter-pill"
+                      transition={pillTransition}
+                      className="absolute inset-0 rounded-full bg-[#f3eee6]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </div>
         </aside>
 
@@ -216,13 +241,16 @@ export const JournalPage: React.FC = () => {
                 className="inline-flex items-center gap-1 underline underline-offset-4 hover:text-white cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Retry
+                {t.journal.retry}
               </button>
             </div>
           )}
 
           {loading && debates.length === 0 ? (
-            <div className="animate-pulse space-y-6" aria-label="Loading Journal">
+            <div
+              className="animate-pulse space-y-6"
+              aria-label={t.journal.loadingAria}
+            >
               {[0, 1, 2].map((idx) => (
                 <div
                   key={idx}
@@ -238,21 +266,21 @@ export const JournalPage: React.FC = () => {
             <div className="border-t border-[#f3eee6]/16 pt-8">
               <p className="font-display text-2xl text-[#f3eee6]">
                 {debates.length === 0
-                  ? 'No sessions in your Journal yet.'
-                  : 'No sessions match this filter.'}
+                  ? t.journal.emptyTitle
+                  : t.journal.emptyFilteredTitle}
               </p>
               <p className="mt-2 text-sm text-[#9e93c4]">
                 {debates.length === 0
-                  ? 'Start today’s question to record your first two-sided debate.'
-                  : 'Try switching back to All to see your full history.'}
+                  ? t.journal.emptyDesc
+                  : t.journal.emptyFilteredDesc}
               </p>
               {debates.length === 0 && (
                 <button
                   type="button"
-                  onClick={() => navigate('/')}
+                  onClick={() => navigate('/debate')}
                   className="btn-ivory mt-6 h-11 px-6 text-sm"
                 >
-                  Go to Today’s question
+                  {t.journal.goToTodaysQuestion}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               )}
@@ -264,14 +292,18 @@ export const JournalPage: React.FC = () => {
                   d.status === 'COMPLETE' || d.status === 'REFLECTION';
                 const isResuming = resumingId === d.id;
                 return (
-                  <li key={d.id} className="py-5">
+                  <li
+                    key={d.id}
+                    data-spatial-id={`journal-debate-${d.id}`}
+                    className="py-5 rounded transition-colors"
+                  >
                     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                       <div className="min-w-0 flex-1">
                         <div className="text-xs text-[#9e93c4]">
-                          {formatJournalDate(d.completed_at ?? d.created_at)}
+                          {formatRelativeDate(d.completed_at ?? d.created_at)}
                         </div>
                         <h2 className="font-display mt-1 text-[26px] leading-[1.18] font-normal text-[#f3eee6]">
-                          {d.topic_title ?? 'Curated proposition'}
+                          {d.topic_title ?? t.journal.curatedProposition}
                         </h2>
                         <p className="mt-1.5 text-sm text-[#cdc5e8]">
                           {summarizeEntry(d)}
@@ -281,18 +313,24 @@ export const JournalPage: React.FC = () => {
                       <button
                         type="button"
                         disabled={isResuming}
-                        onClick={() => void handleOpen(d)}
+                        onClick={(e) =>
+                          void handleOpen(d, e.currentTarget.closest('li'))
+                        }
                         className="btn-editorial-outline shrink-0 self-start sm:self-center"
                       >
                         {isFinished ? (
                           <>
-                            <span>Open Report</span>
+                            <span>{t.journal.openReport}</span>
                             <ArrowRight className="h-4 w-4" />
                           </>
                         ) : (
                           <>
                             <Play className="h-3.5 w-3.5" />
-                            <span>{isResuming ? 'Resuming…' : 'Continue'}</span>
+                            <span>
+                              {isResuming
+                                ? t.journal.resuming
+                                : t.journal.continueBtn}
+                            </span>
                           </>
                         )}
                       </button>

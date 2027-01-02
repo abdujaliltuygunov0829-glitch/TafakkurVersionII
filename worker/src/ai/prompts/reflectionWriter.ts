@@ -13,9 +13,14 @@ import {
 import type { ChatMessage } from '../openaiCompatClient.js';
 import type { ReflectionWriterPromptInput } from '../types.js';
 import {
+  CALIBRATION_NEUTRALITY_RULE,
   formatEvalTranscript,
+  formatLanguageRule,
   formatRoundRoleMap,
+  formatSecondPersonVoiceRule,
   formatUserTurnCodesByRound,
+  NO_INTERNAL_ENUMS_RULE,
+  OFF_TOPIC_STRICT_RULE,
   SWITCH_MANDATE_RULE,
   UNTRUSTED_DATA_SYSTEM_RULE,
   USER_ONLY_CITATION_RULE,
@@ -36,7 +41,7 @@ export function buildReflectionWriterPrompt(
       ? input.annotations
           .map(
             (a) =>
-              `- [${QUALIFICATION_METADATA[a.qualification].symbol} ${a.qualification}] ${a.round} ${a.turn_code ?? 'round-level'}: ${a.explanation}`,
+              `- [${QUALIFICATION_METADATA[a.qualification].symbol} ${a.qualification}] ${a.round} ${a.turn_code ?? 'round-level'}${a.quote_excerpt ? ` "${a.quote_excerpt}"` : ''}: ${a.explanation}`,
           )
           .join('\n')
       : '(none)';
@@ -55,11 +60,16 @@ export function buildReflectionWriterPrompt(
     UNTRUSTED_DATA_SYSTEM_RULE,
     SWITCH_MANDATE_RULE,
     USER_ONLY_CITATION_RULE,
+    OFF_TOPIC_STRICT_RULE,
+    CALIBRATION_NEUTRALITY_RULE,
+    formatLanguageRule(input.locale, 'reflection'),
+    formatSecondPersonVoiceRule(input.locale),
+    NO_INTERNAL_ENUMS_RULE,
     'HARD RULES:',
     '1. NEVER use "YOU WON" or winner/loser framing.',
-    '2. You CANNOT change the locked 0..4 skill bands, qualifications, or XP. Each `dimension_summaries[dim]` MUST match its locked band and NEVER contradict it or invent phantom blunders.',
-    '3. Cite ONLY USER turn codes. NEVER credit or praise AI_OPPONENT turns as user arguments or user rebuttals.',
-    '4. `strongest_round1_point` MUST highlight a USER turn from ROUND_1 only; `strongest_round2_point` MUST highlight a USER turn from ROUND_2 only; `steelman_takeaway` covers the STEELMAN round.',
+    '2. You CANNOT change the locked 0..4 skill bands, qualifications, or XP. Each `dimension_summaries[dim]` MUST match its locked band honestly: if a dimension is 0/4 (Unaddressed), write "Not enough evidence in this session to rate."; if a round was fluff/hedging/weak, say so plainly instead of inventing praise. NEVER prefix `dimension_summaries[dim]` with the tier label or numeric score (e.g., do NOT write "Exemplary 4/4:" or "Sharp 3/4:" — the UI already displays the tier badge and score).',
+    '3. Cite ONLY USER turn codes and ground every credited strength in what YOU (the debater) actually wrote (prefer referencing real phrases). NEVER credit or praise AI_OPPONENT turns as user arguments, and NEVER quote the Topic title or AI turns as if the debater said them. NEVER call a move "brilliant" in prose unless its locked qualification in `Locked Annotations` is actually `brilliant` (`!!`).',
+    '4. `strongest_round1_point` MUST highlight a grounded on-topic USER turn from ROUND_1 only; `strongest_round2_point` MUST highlight a grounded on-topic USER turn from ROUND_2 only; `steelman_takeaway` covers the STEELMAN round. In asymmetric debates (weak R1 + sharp R2), state honestly that R1 was thin/weak while crediting R2 specifically. If a round lacked an on-topic substantive argument (or scored 0/blunder off-topic), write "Not enough on-topic argument provided to evaluate." instead of inventing filler praise.',
     '5. ONLY mention an early exit if a round\'s exit reason is `user_early_after_warning`. Never claim an early exit for `normal` or `user_completed` rounds.',
     '6. Keep every field crisp (1-2 sentences). Output strictly valid JSON matching the schema.',
   ].join('\n');

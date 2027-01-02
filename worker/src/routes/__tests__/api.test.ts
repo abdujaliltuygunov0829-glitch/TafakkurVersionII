@@ -1252,6 +1252,30 @@ describe('Hono Worker API Integration', () => {
     expect(turnErrJson.error.code).toBe('AI_UNAVAILABLE');
     expect(turnErrJson.savedUserTurn.content).toBe('Important user argument.');
 
+    // Add ROUND_2 and STEELMAN substantive turns so debate passes Layer 2 evaluation readiness
+    await repo.updateDebate(debate.id, USER_A, { status: 'ROUND_2' });
+    await repo.appendDebateTurn({
+      debateId: debate.id,
+      userId: USER_A,
+      round: 'ROUND_2',
+      speaker: 'user',
+      position: 'POSITION_B',
+      content:
+        'Counterpoint in Round 2 explaining public domain tradeoffs and incentives.',
+      wordCount: 10,
+    });
+    await repo.updateDebate(debate.id, USER_A, { status: 'STEELMAN' });
+    await repo.appendDebateTurn({
+      debateId: debate.id,
+      userId: USER_A,
+      round: 'STEELMAN',
+      speaker: 'user',
+      position: 'POSITION_B',
+      content:
+        'Charitable steelman articulating the strongest opposing rationale.',
+      wordCount: 7,
+    });
+
     // Outage on /evaluate/advance -> 202 retryable keeps EVALUATING; subsequent advances succeed
     await repo.updateDebate(debate.id, USER_A, { status: 'EVALUATING' });
     const enqueueRes = await app.request(
@@ -1404,6 +1428,26 @@ describe('Hono Worker API Integration', () => {
       position: 'POSITION_A',
       content: 'Substantive argument for partial failure recovery test.',
       wordCount: 7,
+    });
+    await repo.updateDebate(debate.id, USER_A, { status: 'ROUND_2' });
+    await repo.appendDebateTurn({
+      debateId: debate.id,
+      userId: USER_A,
+      round: 'ROUND_2',
+      speaker: 'user',
+      position: 'POSITION_B',
+      content: 'Opposing Round 2 reasoning for partial failure recovery test.',
+      wordCount: 9,
+    });
+    await repo.updateDebate(debate.id, USER_A, { status: 'STEELMAN' });
+    await repo.appendDebateTurn({
+      debateId: debate.id,
+      userId: USER_A,
+      round: 'STEELMAN',
+      speaker: 'user',
+      position: 'POSITION_B',
+      content: 'Charitable Steelman synthesis for partial failure recovery test.',
+      wordCount: 8,
     });
     await repo.updateDebate(debate.id, USER_A, { status: 'EVALUATING' });
 
@@ -1989,5 +2033,63 @@ describe('Hono Worker API Integration', () => {
     expect(preflight.headers.get('Access-Control-Expose-Headers')).toContain(
       'X-Request-Id',
     );
+  });
+
+  it('serves authenticated GET /api/topics with strictly redacted DTOs and supports starting a debate on any active topic_id', async () => {
+    const repo = new InMemoryRepository();
+    const ai = createMockProvider();
+    const app = createApp({
+      getRepo: () => repo,
+      getAIProvider: () => ai.provider,
+      authOptions: { localJwks },
+    });
+
+    // Unauthenticated GET /api/topics -> 401
+    const unauth = await app.request('/api/topics', {}, TEST_ENV);
+    expect(unauth.status).toBe(401);
+
+    const token = await signToken(USER_A);
+    const res = await app.request(
+      '/api/topics',
+      { headers: { Authorization: `Bearer ${token}` } },
+      TEST_ENV,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      topics: Array<Record<string, unknown>>;
+      daily_topic_id: string | null;
+    };
+    expect(body.topics.length).toBeGreaterThan(0);
+    expect(body.daily_topic_id).toBeTruthy();
+
+    // Verify server-only fields are stripped on every returned topic
+    for (const t of body.topics) {
+      expect(t['id']).toBeTruthy();
+      expect(t['question']).toBeTruthy();
+      expect(t['common_args_json']).toBeUndefined();
+      expect(t['counterargs_json']).toBeUndefined();
+      expect(t['eval_guidance_json']).toBeUndefined();
+      expect(t['factual_claims_json']).toBeUndefined();
+    }
+
+    // Starting a debate on a specific topic_id launches that exact topic
+    const picked = body.topics[body.topics.length - 1]!;
+    const createRes = await app.request(
+      '/api/debates',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ topic_id: picked['id'] }),
+      },
+      TEST_ENV,
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      debate: { topic: { id: string } };
+    };
+    expect(created.debate.topic.id).toBe(picked['id']);
   });
 });

@@ -61,6 +61,17 @@
   --stance-accent: #2f7bff;
   --stance-accent-soft: #60a5fa;
   --stance-bg-tint: rgba(47, 123, 255, 0.14);
+
+  /* Concentric Border Radius Scale (px) */
+  --r-sheet: 16px;
+  --r-card: 12px;
+  --r-card-sm: 8px;
+  --r-control: 6px;
+}
+
+/* Concentric inner radius helper for tight nested containers where d = b + p <= R/2 */
+.concentric-inner {
+  border-radius: max(0px, calc(var(--outer-r, 12px) - var(--outer-b, 1px) - var(--outer-p, 4px)));
 }
 
 body {
@@ -70,6 +81,7 @@ body {
   margin: 0;
   min-height: 100vh;
   overflow-x: hidden;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -103,6 +115,17 @@ body {
   --stance-accent: #2f7bff;
   --stance-accent-soft: #60a5fa;
   --stance-bg-tint: rgba(47, 123, 255, 0.14);
+
+  /* Concentric Border Radius Scale (px) */
+  --r-sheet: 16px;
+  --r-card: 12px;
+  --r-card-sm: 8px;
+  --r-control: 6px;
+}
+
+/* Concentric inner radius helper for tight nested containers where d = b + p <= R/2 */
+.concentric-inner {
+  border-radius: max(0px, calc(var(--outer-r, 12px) - var(--outer-b, 1px) - var(--outer-p, 4px)));
 }
 
 .editorial-canvas.against-side {
@@ -128,7 +151,7 @@ body {
   height: 54px;
   padding: 0 1.5rem;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-card-sm);
   background-color: var(--ivory);
   color: var(--for-ink);
   font-size: 0.9375rem;
@@ -159,7 +182,7 @@ body {
   min-height: 44px;
   padding: 0.55rem 1.1rem;
   border: 1px solid var(--hairline-strong);
-  border-radius: 4px;
+  border-radius: var(--r-card-sm);
   background: transparent;
   color: var(--ivory);
   font-size: 0.875rem;
@@ -191,7 +214,7 @@ body {
   height: 58px;
   padding: 0 1.5rem;
   border: 1px solid var(--stance-accent);
-  border-radius: 4px;
+  border-radius: var(--r-card-sm);
   background-color: var(--stance-accent);
   color: #ffffff;
   font-size: 0.9375rem;
@@ -218,7 +241,7 @@ body {
 .reflect-card {
   background-color: var(--ivory);
   color: var(--for-ink);
-  border-radius: 6px;
+  border-radius: var(--r-card);
   padding: 2rem 1.5rem;
   box-shadow: 0 22px 54px -22px rgba(7, 2, 24, 0.82);
 }
@@ -260,62 +283,151 @@ body {
   background: var(--stance-accent-soft);
 }
 
-/* Responsive 4-Slot Editorial Navigation (Mobile Bottom Bar / Desktop Left Rail) */
-.editorial-nav {
+/* =============================================================================
+   Unified Frosted-Glass Two-Stage Morphing Navigation Bar -> Panel
+   - Stage 1 (Width):  0.65s cubic-bezier(0.2, 0, 0, 1) 0s
+   - Stage 2 (Height): 0.65s cubic-bezier(0.3, 0.65, 0.05, 1) 0.12s
+   - Links stagger:    1s cubic-bezier(0.19, 1, 0.22, 1), 0.06s apart
+   - Applied strictly on the sibling fixed nav — NEVER on <main> or .editorial-canvas
+   ============================================================================= */
+.morph-nav-scrim {
   position: fixed;
-  inset: auto 0 0 0;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  align-items: end;
-  background-color: var(--for-ink);
-  border-top: 1px solid var(--hairline);
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
-  z-index: 30;
+  inset: 0;
+  z-index: 40;
+  background-color: rgba(7, 2, 22, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.editorial-with-nav {
-  padding-bottom: 92px;
+.morph-nav-scrim[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
-@media (min-width: 900px) {
-  .editorial-with-nav {
-    padding-left: 224px;
-    padding-bottom: 0;
-    transition: padding-left 280ms cubic-bezier(0.22, 1, 0.36, 1);
+.morph-nav-shell {
+  position: fixed;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 50;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  width: 208px;
+  height: 54px;
+  border-radius: 27px;
+  background-color: rgba(10, 3, 28, 0.86);
+  backdrop-filter: blur(24px) saturate(135%);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+  border: 1px solid rgba(243, 238, 230, 0.14);
+  box-shadow:
+    0 24px 60px -16px rgba(4, 1, 18, 0.86),
+    inset 0 1px 0 rgba(243, 238, 230, 0.08);
+  /* Closing choreography: height shrinks first (0s), then width follows (0.1s) */
+  transition:
+    height 0.46s cubic-bezier(0.2, 0, 0, 1) 0s,
+    width 0.46s cubic-bezier(0.2, 0, 0, 1) 0.1s,
+    border-radius 0.46s cubic-bezier(0.2, 0, 0, 1) 0.1s,
+    background-color 0.35s ease;
+}
+
+.morph-nav-shell[data-open="true"] {
+  width: min(400px, calc(100vw - 24px));
+  height: min(
+    var(--morph-open-height, 380px),
+    calc(100dvh - 36px - env(safe-area-inset-bottom))
+  );
+  border-radius: 24px;
+  background-color: rgba(10, 3, 28, 0.90);
+  /* Opening choreography: Stage 1 width (0s), Stage 2 height (0.12s delay) */
+  transition:
+    width 0.65s cubic-bezier(0.2, 0, 0, 1) 0s,
+    height 0.65s cubic-bezier(0.3, 0.65, 0.05, 1) 0.12s,
+    border-radius 0.65s cubic-bezier(0.2, 0, 0, 1) 0s,
+    background-color 0.35s ease;
+}
+
+.morph-nav-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.morph-nav-panel::-webkit-scrollbar {
+  display: none;
+}
+
+.morph-nav-panel-inner {
+  width: min(400px, calc(100vw - 24px));
+}
+
+/* Staggered link entrance (1s, 0.06s stagger) & brisk collapse exit (0.18s) */
+.morph-nav-stagger-item {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 0.18s cubic-bezier(0.2, 0, 0, 1) 0s,
+    transform 0.18s cubic-bezier(0.2, 0, 0, 1) 0s;
+}
+
+.morph-nav-shell[data-open="true"] .morph-nav-stagger-item {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 1s cubic-bezier(0.19, 1, 0.22, 1) calc(0.16s + var(--item-idx, 0) * 0.06s),
+    transform 1s cubic-bezier(0.19, 1, 0.22, 1) calc(0.16s + var(--item-idx, 0) * 0.06s);
+}
+
+/* Editorial Hover Focus Interaction: all links flush-left at rest; dash strictly on hover/focus */
+.morph-nav-primary-link {
+  transition:
+    opacity 0.25s cubic-bezier(0.19, 1, 0.22, 1),
+    color 0.25s cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+.morph-nav-dash {
+  display: inline-block;
+  width: 0;
+  height: 1.5px;
+  margin-right: 0;
+  opacity: 0;
+  background-color: var(--ivory);
+  transition:
+    width 0.28s cubic-bezier(0.19, 1, 0.22, 1),
+    margin-right 0.28s cubic-bezier(0.19, 1, 0.22, 1),
+    opacity 0.22s cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+.morph-nav-primary-link:focus-visible .morph-nav-dash {
+  width: 20px;
+  margin-right: 12px;
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .morph-nav-primary-list:hover .morph-nav-primary-link:not(:hover) {
+    opacity: 0.35;
   }
 
-  .editorial-with-nav.nav-collapsed {
-    padding-left: 0;
-  }
-
-  .editorial-nav {
-    inset: 0 auto 0 0;
-    width: 224px;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: space-between;
-    border-top: 0;
-    border-right: 1px solid var(--hairline);
-    padding: 24px 14px 22px;
-    transition:
-      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 220ms ease;
-  }
-
-  .editorial-nav.is-collapsed {
-    transform: translateX(-100%);
-    opacity: 0;
-    pointer-events: none;
+  .morph-nav-primary-link:hover .morph-nav-dash {
+    width: 20px;
+    margin-right: 12px;
+    opacity: 1;
   }
 }
 
-/* Safe left clearance at mid-desktop widths (900px–1279px) when collapsed so
-   the fixed top-left expand button never overlaps editorial page headings */
-@media (min-width: 900px) and (max-width: 1279px) {
-  .editorial-with-nav.nav-collapsed > main {
-    padding-left: 56px;
-  }
+.morph-nav-primary-list:focus-within .morph-nav-primary-link:not(:focus-visible):not(:hover) {
+  opacity: 0.35;
 }
 
 /* Editorial Emerge & Typing Dots */
@@ -442,16 +554,38 @@ body {
   animation: tafakkur-shimmer 5.2s linear infinite;
 }
 
+/* Subtle 1-pulse arrival highlight when Back morph returns to an originating card */
+@keyframes spatial-arrival-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(243, 238, 230, 0.55);
+  }
+  55% {
+    box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(243, 238, 230, 0);
+  }
+}
+
+.spatial-arrival-pulse {
+  animation: spatial-arrival-ring 520ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .editorial-canvas,
-  .editorial-with-nav,
-  .editorial-nav,
+  .morph-nav-scrim,
+  .morph-nav-shell,
+  .morph-nav-stagger-item,
+  .morph-nav-primary-link,
+  .morph-nav-dash,
   .editorial-emerge,
   .typing-dots > i,
   .session-progress > i,
   .qual-shimmer-tricky,
-  .qual-shimmer-brilliant {
+  .qual-shimmer-brilliant,
+  .spatial-arrival-pulse {
     animation: none !important;
     transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
   }
 }

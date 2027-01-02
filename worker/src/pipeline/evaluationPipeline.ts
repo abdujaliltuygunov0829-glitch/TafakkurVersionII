@@ -28,6 +28,7 @@ import type {
   DebatePosition,
   DebateRound,
   ExitReason,
+  Locale,
   PipelineStage,
   SkillBand,
   ThinkingReportDTO,
@@ -163,6 +164,7 @@ export interface RunEvaluationPipelineInput {
   readonly userId: string;
   readonly topicId: string;
   readonly topic: TopicPromptContext;
+  readonly locale?: Locale;
   readonly assignedRound1Position: DebatePosition;
   readonly turns: readonly RawTurnInput[];
   readonly round1ExitReason: ExitReason | null;
@@ -257,6 +259,7 @@ export async function runEvaluationPipeline(
   const sleepFn = input.sleepFn ?? defaultSleep;
 
   // Step 0: Deterministic pre-pass & exact-match SHA-256 cache lookup
+  const locale: Locale = input.locale ?? 'en';
   const prePass = runPrePass({
     turns: input.turns,
     round1_exit_reason: input.round1ExitReason,
@@ -268,6 +271,7 @@ export async function runEvaluationPipeline(
     topic_id: input.topicId,
     assigned_round1_position: input.assignedRound1Position,
     turns: prePass.indexed_turns,
+    locale,
     pipeline_version: versions.pipeline_version,
     rubric_version: versions.rubric_version,
     qualification_rules_version: versions.qualification_rules_version,
@@ -306,6 +310,7 @@ export async function runEvaluationPipeline(
     topic: input.topic,
     assigned_round1_position: input.assignedRound1Position,
     indexed_turns: prePass.indexed_turns,
+    locale,
     context: callCtx,
   });
   assertGrounded('claim_extraction', claimsRes.data, validTurnCodes, validTurnIds);
@@ -334,6 +339,7 @@ export async function runEvaluationPipeline(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: cleanClaims,
+        locale,
         context: callCtx,
       }),
     () =>
@@ -342,6 +348,7 @@ export async function runEvaluationPipeline(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: cleanClaims,
+        locale,
         context: callCtx,
       }),
     () =>
@@ -350,6 +357,7 @@ export async function runEvaluationPipeline(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: cleanClaims,
+        locale,
         context: callCtx,
       }),
     () =>
@@ -358,6 +366,7 @@ export async function runEvaluationPipeline(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: cleanClaims,
+        locale,
         context: callCtx,
       }),
   ] as const;
@@ -415,6 +424,7 @@ export async function runEvaluationPipeline(
     assigned_round1_position: input.assignedRound1Position,
     indexed_turns: prePass.indexed_turns,
     claims: cleanClaims,
+    locale,
     context: callCtx,
   });
   assertGrounded('cross_side', crossSideRes.data, validTurnCodes, validTurnIds);
@@ -429,6 +439,8 @@ export async function runEvaluationPipeline(
     evaluation_id: input.evaluationId,
     debate_id: input.debateId,
     created_at: createdAt,
+    locale,
+    topic: input.topic,
     versions,
     pre_pass: prePass,
     claim_extraction: cleanClaims,
@@ -455,6 +467,7 @@ export async function runEvaluationPipeline(
     annotations: lockedAggregated.annotations,
     round_exit_reasons: roundExitReasons,
     cross_side: cleanCrossSide,
+    locale,
     context: callCtx,
   });
   assertGrounded(
@@ -475,6 +488,8 @@ export async function runEvaluationPipeline(
     evaluation_id: input.evaluationId,
     debate_id: input.debateId,
     created_at: createdAt,
+    locale,
+    topic: input.topic,
     versions,
     pre_pass: prePass,
     claim_extraction: cleanClaims,
@@ -537,6 +552,7 @@ export async function runEvaluationPipeline(
 export interface PreparedEvaluationContext {
   readonly prePass: PrePassResult;
   readonly inputHash: string;
+  readonly locale: Locale;
   readonly versions: EvaluationVersionBundle;
   readonly validTurnCodes: readonly string[];
   readonly validTurnIds: readonly string[];
@@ -552,6 +568,7 @@ export async function prepareEvaluationContext(input: {
   readonly debateId: string;
   readonly userId: string;
   readonly topicId: string;
+  readonly locale?: Locale;
   readonly assignedRound1Position: DebatePosition;
   readonly turns: readonly RawTurnInput[];
   readonly round1ExitReason: ExitReason | null;
@@ -560,6 +577,7 @@ export async function prepareEvaluationContext(input: {
   readonly versions?: EvaluationVersionBundle;
 }): Promise<PreparedEvaluationContext> {
   const versions = input.versions ?? getDefaultEvaluationVersions();
+  const locale: Locale = input.locale ?? 'en';
   const prePass = runPrePass({
     turns: input.turns,
     round1_exit_reason: input.round1ExitReason,
@@ -570,6 +588,7 @@ export async function prepareEvaluationContext(input: {
     topic_id: input.topicId,
     assigned_round1_position: input.assignedRound1Position,
     turns: prePass.indexed_turns,
+    locale,
     pipeline_version: versions.pipeline_version,
     rubric_version: versions.rubric_version,
     qualification_rules_version: versions.qualification_rules_version,
@@ -582,6 +601,7 @@ export async function prepareEvaluationContext(input: {
   return {
     prePass,
     inputHash,
+    locale,
     versions,
     validTurnCodes,
     validTurnIds,
@@ -754,7 +774,7 @@ export async function runSingleEvaluationStage(
   input: RunSingleStageInput,
 ): Promise<RunSingleStageResult> {
   const { stage, prepared, priorOutputs } = input;
-  const { prePass, validTurnCodes, validTurnIds, callCtx, versions } = prepared;
+  const { prePass, validTurnCodes, validTurnIds, callCtx, versions, locale } = prepared;
   const createdAt = input.createdAt ?? new Date().toISOString();
   const nextStage = getNextEvaluationStage(stage);
 
@@ -764,6 +784,7 @@ export async function runSingleEvaluationStage(
         topic: input.topic,
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
+        locale,
         context: callCtx,
       });
       assertGrounded('claim_extraction', res.data, validTurnCodes, validTurnIds);
@@ -792,6 +813,7 @@ export async function runSingleEvaluationStage(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: priorOutputs.claim_extraction,
+        locale,
         context: callCtx,
       });
       assertGrounded('eval_logic', res.data, validTurnCodes, validTurnIds);
@@ -820,6 +842,7 @@ export async function runSingleEvaluationStage(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: priorOutputs.claim_extraction,
+        locale,
         context: callCtx,
       });
       assertGrounded('eval_evidence', res.data, validTurnCodes, validTurnIds);
@@ -848,6 +871,7 @@ export async function runSingleEvaluationStage(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: priorOutputs.claim_extraction,
+        locale,
         context: callCtx,
       });
       assertGrounded('eval_pushback', res.data, validTurnCodes, validTurnIds);
@@ -876,6 +900,7 @@ export async function runSingleEvaluationStage(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: priorOutputs.claim_extraction,
+        locale,
         context: callCtx,
       });
       assertGrounded('eval_perspective', res.data, validTurnCodes, validTurnIds);
@@ -904,6 +929,7 @@ export async function runSingleEvaluationStage(
         assigned_round1_position: input.assignedRound1Position,
         indexed_turns: prePass.indexed_turns,
         claims: priorOutputs.claim_extraction,
+        locale,
         context: callCtx,
       });
       assertGrounded('cross_side', res.data, validTurnCodes, validTurnIds);
@@ -940,6 +966,7 @@ export async function runSingleEvaluationStage(
         evaluation_id: input.evaluationId,
         debate_id: input.debateId,
         created_at: createdAt,
+        locale,
         versions,
         pre_pass: prePass,
         claim_extraction: priorOutputs.claim_extraction,
@@ -964,6 +991,7 @@ export async function runSingleEvaluationStage(
         annotations: lockedAggregated.annotations,
         round_exit_reasons: roundExitReasons,
         cross_side: priorOutputs.cross_side,
+        locale,
         context: callCtx,
       });
       assertGrounded(
@@ -998,11 +1026,12 @@ export function buildEvaluationBundleFromStageOutputs(input: {
   readonly stageOutputs: Required<EvaluationStageOutputs>;
   readonly primaryProvider: AIProviderName;
   readonly primaryModel: string;
+  readonly topic?: Pick<TopicPromptContext, 'position_a_label' | 'position_b_label'>;
   readonly newlyUnlockedAchievements?: readonly AchievementBadgeViewDTO[];
   readonly createdAt?: string;
 }): EvaluationPipelineBundle {
   const createdAt = input.createdAt ?? new Date().toISOString();
-  const { prePass, inputHash, versions } = input.prepared;
+  const { prePass, inputHash, versions, locale } = input.prepared;
   const {
     claim_extraction,
     eval_logic,
@@ -1017,6 +1046,8 @@ export function buildEvaluationBundleFromStageOutputs(input: {
     evaluation_id: input.evaluationId,
     debate_id: input.debateId,
     created_at: createdAt,
+    locale,
+    topic: input.topic,
     versions,
     pre_pass: prePass,
     claim_extraction,
@@ -1032,6 +1063,8 @@ export function buildEvaluationBundleFromStageOutputs(input: {
     evaluation_id: input.evaluationId,
     debate_id: input.debateId,
     created_at: createdAt,
+    locale,
+    topic: input.topic,
     versions,
     pre_pass: prePass,
     claim_extraction,

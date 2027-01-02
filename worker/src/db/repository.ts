@@ -12,6 +12,7 @@ import type {
   DebateRound,
   DebateStatus,
   ExitReason,
+  Locale,
   ReadinessFlag,
   SkillBand,
   SkillDimension,
@@ -43,6 +44,7 @@ export interface UserProfileRecord {
   readonly handle: string | null;
   readonly training_rhythm_target: number;
   readonly timezone: string;
+  readonly locale?: Locale;
   readonly onboarding_completed: boolean;
   readonly created_at: string;
   readonly updated_at: string;
@@ -92,12 +94,24 @@ export interface TopicRecord {
   readonly is_active: boolean;
 }
 
+export interface TopicTranslationRecord {
+  readonly topic_id: string;
+  readonly locale: Locale;
+  readonly title: string;
+  readonly neutral_context: string;
+  readonly position_a_label: string;
+  readonly position_b_label: string;
+  readonly key_concepts_json: readonly string[];
+  readonly is_reviewed?: boolean;
+}
+
 export interface DebateRecord {
   readonly id: string;
   readonly user_id: string;
   readonly topic_id: string;
   readonly assigned_round1_position: DebatePosition;
   readonly status: DebateStatus;
+  readonly locale?: Locale;
   readonly round1_exit_reason: ExitReason | null;
   readonly round2_exit_reason: ExitReason | null;
   readonly steelman_exit_reason: ExitReason | null;
@@ -233,6 +247,7 @@ export interface TafakkurRepository {
       readonly handle?: string;
       readonly timezone?: string;
       readonly weekly_goal?: number;
+      readonly locale?: Locale;
     },
   ): Promise<UserProfileRecord | null>;
 
@@ -256,6 +271,13 @@ export interface TafakkurRepository {
 
   listActiveTopics(): Promise<readonly TopicRecord[]>;
   getTopicById(topicId: string): Promise<TopicRecord | null>;
+  listTopicTranslations?(
+    locale: Locale,
+  ): Promise<ReadonlyMap<string, TopicTranslationRecord>>;
+  getTopicTranslation?(
+    topicId: string,
+    locale: Locale,
+  ): Promise<TopicTranslationRecord | null>;
 
   getUserPositionHistoryCounts(
     userId: string,
@@ -265,6 +287,7 @@ export interface TafakkurRepository {
     readonly userId: string;
     readonly topicId: string;
     readonly assignedRound1Position: DebatePosition;
+    readonly locale?: Locale;
   }): Promise<DebateRecord>;
   listUserDebates(
     userId: string,

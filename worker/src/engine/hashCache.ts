@@ -6,6 +6,7 @@
 import type {
   DebatePosition,
   DebateRound,
+  Locale,
   TurnSpeaker,
 } from '../../../shared/types/domain.js';
 
@@ -29,6 +30,7 @@ export interface EvaluationHashInput {
   readonly topic_id: string;
   readonly assigned_round1_position: DebatePosition;
   readonly turns: readonly HashableTurn[];
+  readonly locale?: Locale;
   readonly pipeline_version: string;
   readonly rubric_version: string;
   readonly qualification_rules_version: string;
@@ -90,6 +92,7 @@ export async function computeEvaluationInputHash(
   const canonicalPayload = {
     topic_id: input.topic_id.trim(),
     assigned_round1_position: input.assigned_round1_position,
+    locale: input.locale ?? 'en',
     versions: {
       pipeline_version: input.pipeline_version,
       rubric_version: input.rubric_version,

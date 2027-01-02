@@ -217,6 +217,7 @@ export function createDevMockApiClient(): TafakkurApiClient {
     handle: 'aria_thinks',
     weekly_goal: 3,
     timezone: 'UTC',
+    locale: 'en',
     onboarding_completed: true,
     created_at: '2026-12-01T10:00:00.000Z',
   };
@@ -358,6 +359,7 @@ export function createDevMockApiClient(): TafakkurApiClient {
         handle: patch.handle ?? profile.handle,
         timezone: patch.timezone ?? profile.timezone,
         weekly_goal: patch.weekly_goal ?? profile.weekly_goal,
+        locale: patch.locale ?? profile.locale ?? 'en',
       };
       return { profile };
     },
@@ -375,15 +377,23 @@ export function createDevMockApiClient(): TafakkurApiClient {
       reports.clear();
       return { deleted: true };
     },
-    async getDailyTopic() {
-      return { topic: DEMO_TOPIC };
+    async listTopics(options) {
+      return {
+        topics: [DEMO_TOPIC],
+        daily_topic_id: DEMO_TOPIC.id,
+        locale: options?.locale ?? 'en',
+      };
     },
-    async createDebate() {
+    async getDailyTopic(options) {
+      return { topic: DEMO_TOPIC, locale: options?.locale ?? 'en' };
+    },
+    async createDebate(_topicId, locale) {
       const id = `demo-debate-${Date.now()}`;
       const now = new Date().toISOString();
       const created: ClientDebateView = {
         id,
         topic: DEMO_TOPIC,
+        locale: locale ?? 'en',
         assigned_round1_position: 'POSITION_A',
         status: 'INTRO',
         round1_exit_reason: null,

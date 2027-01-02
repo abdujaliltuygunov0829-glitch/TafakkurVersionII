@@ -6,10 +6,13 @@ import { PROMPT_VERSIONS } from '../../../../shared/config/versions.js';
 import type { ChatMessage } from '../openaiCompatClient.js';
 import type { EvalPerspectivePromptInput } from '../types.js';
 import {
+  CALIBRATION_NEUTRALITY_RULE,
   formatCompactClaims,
   formatEvalTranscript,
+  formatLanguageRule,
   formatRoundRoleMap,
   formatUserTurnCodesByRound,
+  OFF_TOPIC_STRICT_RULE,
   SWITCH_MANDATE_RULE,
   UNTRUSTED_DATA_SYSTEM_RULE,
   USER_ONLY_CITATION_RULE,
@@ -25,9 +28,13 @@ export function buildEvalPerspectivePrompt(
     UNTRUSTED_DATA_SYSTEM_RULE,
     SWITCH_MANDATE_RULE,
     USER_ONLY_CITATION_RULE,
+    OFF_TOPIC_STRICT_RULE,
+    CALIBRATION_NEUTRALITY_RULE,
+    formatLanguageRule(input.locale, 'evaluator'),
     'TASK:',
-    '- Evaluate `steelman_flags` strictly from the USER\'s STEELMAN round (where the user MUST charitably build the strongest version of the switched position opposing their Round 1 side on the assigned `Topic`). If the user\'s STEELMAN turn argues an unrelated topic instead of the opposing stance on the assigned proposition, set ALL `steelman_flags` to `false`.',
-    '- Distinguish genuine, distortion-free strengthening of that opposing case from strawmen or backhanded dismissals.',
+    '- Evaluate `steelman_flags` strictly from the USER\'s STEELMAN round (where the user MUST charitably build the strongest version of the switched position opposing their Round 1 side on the assigned `Topic`).',
+    '- ANTI-INFLATION: If the user\'s STEELMAN turn is off-topic, a strawman/caricature, verbose fluff, or empty "both sides have valid points / it depends" hedging that never articulates a concrete opposing mechanism or value, set ALL `steelman_flags` to `false` (do NOT award vacuous `no_strawman`).',
+    '- ANTI-UNDERVALUATION: Reward genuine articulation of the strongest opposing mechanism and underlying values EVEN IF written concisely or in casual/informal language.',
     '- Cite ONLY USER `turn_id` and `turn_code` values copied verbatim from USER turns in `steelman_citations` and `cited_turn_codes`.',
     '- Output strictly valid JSON matching the schema.',
   ].join('\n');

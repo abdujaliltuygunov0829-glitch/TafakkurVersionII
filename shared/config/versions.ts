@@ -11,14 +11,14 @@ export const QUALIFICATION_RULES_VERSION = 'v1.0.0' as const;
 export const SCORING_CONFIG_VERSION = 'v1.0.0' as const;
 
 export const PROMPT_VERSIONS: Readonly<Record<PipelineStage, string>> = {
-  debate_turn: 'prompt-debate_turn-v1.3.0',
-  claim_extraction: 'prompt-claim_extraction-v1.1.0',
-  eval_logic: 'prompt-eval_logic-v1.2.0',
-  eval_evidence: 'prompt-eval_evidence-v1.2.0',
-  eval_pushback: 'prompt-eval_pushback-v1.2.0',
-  eval_perspective: 'prompt-eval_perspective-v1.2.0',
-  cross_side: 'prompt-cross_side-v1.1.0',
-  reflection_writer: 'prompt-reflection_writer-v1.3.0',
+  debate_turn: 'prompt-debate_turn-v1.4.0',
+  claim_extraction: 'prompt-claim_extraction-v1.4.0',
+  eval_logic: 'prompt-eval_logic-v1.5.0',
+  eval_evidence: 'prompt-eval_evidence-v1.5.0',
+  eval_pushback: 'prompt-eval_pushback-v1.5.0',
+  eval_perspective: 'prompt-eval_perspective-v1.5.0',
+  cross_side: 'prompt-cross_side-v1.4.0',
+  reflection_writer: 'prompt-reflection_writer-v1.6.0',
 };
 
 export interface EvaluationVersionBundle {
@@ -30,7 +30,7 @@ export interface EvaluationVersionBundle {
 }
 
 export function getDefaultEvaluationVersions(
-  promptVersion: string = 'prompt-bundle-v1.0.0',
+  promptVersion: string = 'prompt-bundle-v1.3.0',
 ): EvaluationVersionBundle {
   return {
     pipeline_version: PIPELINE_VERSION,

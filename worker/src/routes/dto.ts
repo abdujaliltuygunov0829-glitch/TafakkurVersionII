@@ -9,6 +9,7 @@
 
 import type {
   DebateStatus,
+  Locale,
   ThinkingReportDTO,
   TopicCategory,
   TopicDifficulty,
@@ -17,6 +18,7 @@ import type {
 import type {
   DebateRecord,
   TopicRecord,
+  TopicTranslationRecord,
   TurnRecord,
 } from '../db/repository.js';
 
@@ -35,6 +37,7 @@ export interface PublicTopicDTO {
 export interface PublicDebateViewDTO {
   readonly id: string;
   readonly topic: PublicTopicDTO;
+  readonly locale: Locale;
   readonly assigned_round1_position: DebateRecord['assigned_round1_position'];
   readonly status: DebateStatus;
   readonly round1_exit_reason: DebateRecord['round1_exit_reason'];
@@ -53,6 +56,35 @@ export interface PublicDebateViewDTO {
 }
 
 const PRE_SWITCH_STATUSES = new Set<DebateStatus>(['INTRO', 'ROUND_1']);
+
+/**
+ * Merges a normalized `topic_translations` row onto a base English `TopicRecord`,
+ * falling back cleanly to English if the translation is absent.
+ */
+export function applyTopicTranslation(
+  topic: TopicRecord,
+  translation: TopicTranslationRecord | null | undefined,
+): TopicRecord {
+  if (!translation) return topic;
+  return {
+    ...topic,
+    title: translation.title?.trim() ? translation.title : topic.title,
+    neutral_context: translation.neutral_context?.trim()
+      ? translation.neutral_context
+      : topic.neutral_context,
+    position_a_label: translation.position_a_label?.trim()
+      ? translation.position_a_label
+      : topic.position_a_label,
+    position_b_label: translation.position_b_label?.trim()
+      ? translation.position_b_label
+      : topic.position_b_label,
+    key_concepts_json:
+      Array.isArray(translation.key_concepts_json) &&
+      translation.key_concepts_json.length > 0
+        ? translation.key_concepts_json
+        : topic.key_concepts_json,
+  };
+}
 
 export function toPublicTopicDTO(topic: TopicRecord): PublicTopicDTO {
   return {
@@ -120,6 +152,7 @@ export function toDebateViewDTO(
   return {
     id: debate.id,
     topic: publicTopic,
+    locale: debate.locale ?? 'en',
     assigned_round1_position: debate.assigned_round1_position,
     status: debate.status,
     round1_exit_reason: debate.round1_exit_reason,

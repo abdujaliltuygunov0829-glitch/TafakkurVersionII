@@ -34,9 +34,11 @@ import {
 } from './types.js';
 import type {
   DebateStatus,
+  Locale,
   ThinkingReportDTO,
   TurnViewDTO,
 } from '../../../shared/types/domain.js';
+import { readStoredLocale } from '../../i18n/I18nProvider.js';
 
 export { apiSwrCache, isAbortError };
 
@@ -287,42 +289,76 @@ export function createLiveApiClient(deps?: LiveClientDeps): TafakkurApiClient {
       return res;
     },
 
-    getDailyTopic: (options) =>
-      cache.getOrFetch(
-        'daily_topic',
-        CACHE_TTLS.DAILY_TOPIC,
-        () => requestJson<{ topic: PublicTopicResponse }>('/api/topics/daily'),
+    listTopics: (options) => {
+      const locale: Locale = options?.locale ?? readStoredLocale();
+      const qs = locale !== 'en' ? `?locale=${encodeURIComponent(locale)}` : '';
+      return cache.getOrFetch(
+        `topics_catalog:${locale}`,
+        CACHE_TTLS.TOPICS,
+        () =>
+          requestJson<{
+            topics: readonly PublicTopicResponse[];
+            daily_topic_id: string | null;
+            locale?: Locale;
+          }>(`/api/topics${qs}`),
         options,
-      ),
+      );
+    },
 
-    createDebate: async (topicId) => {
+    getDailyTopic: (options) => {
+      const locale: Locale = options?.locale ?? readStoredLocale();
+      const qs = locale !== 'en' ? `?locale=${encodeURIComponent(locale)}` : '';
+      return cache.getOrFetch(
+        `daily_topic:${locale}`,
+        CACHE_TTLS.DAILY_TOPIC,
+        () =>
+          requestJson<{ topic: PublicTopicResponse; locale?: Locale }>(
+            `/api/topics/daily${qs}`,
+          ),
+        options,
+      );
+    },
+
+    createDebate: async (topicId, locale) => {
+      const effectiveLocale: Locale = locale ?? readStoredLocale();
       const res = await requestJson<{ debate: ClientDebateView }>(
         '/api/debates',
         {
           method: 'POST',
-          body: JSON.stringify({ topic_id: topicId }),
+          body: JSON.stringify({
+            topic_id: topicId,
+            locale: effectiveLocale,
+          }),
         },
       );
       cache.invalidate(['debates:']);
       return res;
     },
 
-    listDebates: (limit = 20, offset = 0, options) =>
-      cache.getOrFetch(
-        `debates:${limit}:${offset}`,
+    listDebates: (limit = 20, offset = 0, options) => {
+      const locale: Locale = options?.locale ?? readStoredLocale();
+      const localeParam =
+        locale !== 'en' ? `&locale=${encodeURIComponent(locale)}` : '';
+      return cache.getOrFetch(
+        `debates:${limit}:${offset}:${locale}`,
         CACHE_TTLS.DEBATES,
         () =>
           requestJson<{ debates: readonly DebateSummaryItem[] }>(
-            `/api/debates?limit=${limit}&offset=${offset}`,
+            `/api/debates?limit=${limit}&offset=${offset}${localeParam}`,
           ),
         options,
-      ),
+      );
+    },
 
-    getDebate: (debateId, options) =>
-      requestJson<{ debate: ClientDebateView }>(
-        `/api/debates/${encodeURIComponent(debateId)}`,
+    getDebate: (debateId, options) => {
+      const qs = options?.locale
+        ? `?locale=${encodeURIComponent(options.locale)}`
+        : '';
+      return requestJson<{ debate: ClientDebateView }>(
+        `/api/debates/${encodeURIComponent(debateId)}${qs}`,
         { signal: options?.signal },
-      ),
+      );
+    },
 
     deleteDebate: async (debateId) => {
       const res = await requestJson<{ deleted: boolean }>(
@@ -448,9 +484,11 @@ export const apiClient: TafakkurApiClient = IS_DEV_MOCK_MODE
  * Warms `/api/topics/daily` and `/api/me` in the background (e.g., while
  * `<HollowPurpleIntro />` plays after auth settles) using the deduped SWR cache.
  */
-export function prefetchHomeData(): void {
+export function prefetchHomeData(locale?: Locale): void {
+  const effectiveLocale: Locale = locale ?? readStoredLocale();
   void Promise.allSettled([
-    apiClient.getDailyTopic(),
     apiClient.getMe(),
+    apiClient.listTopics({ locale: effectiveLocale }),
+    apiClient.listDebates(20, 0, { locale: effectiveLocale }),
   ]);
 }

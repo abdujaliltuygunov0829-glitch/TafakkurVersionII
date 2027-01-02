@@ -31,12 +31,14 @@ import {
   type ConfidenceLevel,
   type DebateRound,
   type DimensionReportViewDTO,
+  type Locale,
   type SkillBand,
   type SkillDimension,
   type ThinkingReportDTO,
 } from '../../../shared/types/domain.js';
 import { groundQuoteExcerpt } from '../ai/jsonGuard.js';
 import type { PrePassResult } from './prePass.js';
+import { sanitizeReportProse } from './proseSanitizer.js';
 
 export interface PersistedAnnotationRecord {
   readonly turn_id: string | null;
@@ -57,6 +59,11 @@ export interface AggregatorInput {
   readonly evaluation_id: string;
   readonly debate_id: string;
   readonly created_at: string;
+  readonly locale?: Locale;
+  readonly topic?: {
+    readonly position_a_label: string;
+    readonly position_b_label: string;
+  };
   readonly versions: EvaluationVersionBundle;
   readonly pre_pass: PrePassResult;
   readonly claim_extraction: ClaimExtractionOutput;
@@ -96,10 +103,70 @@ function computeOverallConfidence(
   return minLevel;
 }
 
+const AGGREGATOR_FALLBACK_COPY: Readonly<
+  Record<
+    Locale,
+    {
+      readonly unaddressedOffTopicDim: string;
+      readonly notEnoughEvidenceDim: string;
+      readonly unaddressedRound: string;
+      readonly offTopicHeadline: string;
+      readonly offTopicNextFocus: string;
+      readonly defaultHeadline: string;
+    }
+  >
+> = {
+  en: {
+    unaddressedOffTopicDim:
+      'Unaddressed — submitted text did not engage the assigned debate proposition.',
+    notEnoughEvidenceDim: 'Not enough evidence in this session to rate.',
+    unaddressedRound: 'Not enough on-topic argument provided to evaluate.',
+    offTopicHeadline:
+      'Off-topic submission — unable to evaluate reasoning on this proposition.',
+    offTopicNextFocus:
+      'Address the assigned debate proposition directly on both sides so Tafakkur can evaluate your reasoning.',
+    defaultHeadline:
+      'Balanced practice across both assigned positions and steelman synthesis.',
+  },
+  'uz-Latn': {
+    unaddressedOffTopicDim:
+      'Yoritilmagan — yuborilgan matn berilgan munozara mavzusiga aloqador emas.',
+    notEnoughEvidenceDim:
+      'Ushbu sessiyada bu mezonni baholash uchun yetarli dalil yoʻq.',
+    unaddressedRound: 'Baholash uchun mavzuga oid yetarli dalil keltirilmadi.',
+    offTopicHeadline:
+      'Mavzudan chetga chiqilgan — ushbu savol boʻyicha tafakkurni baholab boʻlmadi.',
+    offTopicNextFocus:
+      'Tafakkur fikrlashingizni baholay olishi uchun har ikki bosqichda berilgan mavzuga bevosita javob bering.',
+    defaultHeadline:
+      'Har ikki pozitsiya va Steelman boʻyicha muvozanatli mashgʻulot.',
+  },
+  'uz-Cyrl': {
+    unaddressedOffTopicDim:
+      'Ёритилмаган — юборилган матн берилган мунозара мавзусига алоқадор эмас.',
+    notEnoughEvidenceDim:
+      'Ушбу сессияда бу мезонни баҳолаш учун етарли далил йўқ.',
+    unaddressedRound: 'Баҳолаш учун мавзуга оид етарли далил келтирилмади.',
+    offTopicHeadline:
+      'Мавзудан четга чиқилган — ушбу савол бўйича тафаккурни баҳолаб бўлмади.',
+    offTopicNextFocus:
+      'Тафаккур фикрлашингизни баҳолай олиши учун ҳар икки босқичда берилган мавзуга бевосита жавоб беринг.',
+    defaultHeadline:
+      'Ҳар икки позиция ва Steelman бўйича мувозанатли машғулот.',
+  },
+};
+
 function defaultDimensionSummary(
   dimension: SkillDimension,
   band: SkillBand,
+  locale: Locale = 'en',
 ): string {
+  if (locale === 'uz-Latn') {
+    return `${dimension} mezoni ${band}/4 darajada baholandi.`;
+  }
+  if (locale === 'uz-Cyrl') {
+    return `${dimension} мезони ${band}/4 даражада баҳоланди.`;
+  }
   return `${dimension.charAt(0).toUpperCase() + dimension.slice(1)} assessed at ${getSkillBandLabel(band)} (${band}/4).`;
 }
 
@@ -150,6 +217,47 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
       { isUnaddressed: noUserContent },
     ),
   };
+
+  // Core-anchor prerequisite caps: prevent vacuous negative-absence flags
+  // (e.g. `no_major_fallacies`, `no_goalpost_shifting`, `no_strawman`,
+  // `avoids_unsupported_sweeping_generalizations`) from inflating weak/fluff
+  // turns into Solid (2) or Sharp (3) when the core positive criterion is false.
+  if (
+    !input.eval_logic.clarity_flags.clear_thesis_stated &&
+    !input.eval_logic.clarity_flags.structured_line_of_reasoning
+  ) {
+    bands.clarity = Math.min(bands.clarity, 1) as SkillBand;
+  }
+  if (!input.eval_logic.logic_flags.valid_premise_to_conclusion_links) {
+    bands.logic = Math.min(bands.logic, 1) as SkillBand;
+  }
+  if (
+    !input.eval_evidence.evidence_flags
+      .provides_concrete_examples_or_mechanisms &&
+    input.eval_evidence.strong_evidence_citations.length === 0
+  ) {
+    bands.evidence = Math.min(bands.evidence, 1) as SkillBand;
+  }
+  if (
+    !input.eval_pushback.pushback_flags.directly_addresses_opponent_objection &&
+    !input.eval_pushback.pushback_flags.acknowledged_valid_counterpoint
+  ) {
+    bands.pushback = Math.min(bands.pushback, 1) as SkillBand;
+  }
+  if (
+    !input.eval_perspective.steelman_flags
+      .addressed_strongest_opposing_mechanism &&
+    !input.eval_perspective.steelman_flags.preserved_opposing_values
+  ) {
+    bands.steelman = Math.min(bands.steelman, 1) as SkillBand;
+  }
+  if (
+    !input.cross_side.consistency_flags
+      .applied_similar_evidence_standard_both_sides &&
+    !input.cross_side.consistency_flags.engaged_both_sides_in_good_faith
+  ) {
+    bands.consistency = Math.min(bands.consistency, 1) as SkillBand;
+  }
 
   // Prevent vacuous high consistency (e.g. Co4) when R1/R2 lack substantive reasoning
   const r1Words = input.pre_pass.round_metrics.ROUND_1.user_word_count;
@@ -208,10 +316,47 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     input.cross_side.double_standard_citations.length > 0;
 
   let hasFabricatedEvidenceBlunder = false;
+  let onSideMoveCount = 0;
+  let offTopicMoveCount = 0;
+  const roundMoveStats: Record<DebateRound, { onSide: number; offTopic: number }> = {
+    ROUND_1: { onSide: 0, offTopic: 0 },
+    ROUND_2: { onSide: 0, offTopic: 0 },
+    STEELMAN: { onSide: 0, offTopic: 0 },
+  };
   const FABRICATED_STAT_RE =
     /stat(?:istic)?|fabricat|unverified|false.{0,16}(?:stat|figure|number|data|claim)|unsupported.{0,16}(?:stat|figure|percentage|claim)|sweeping/i;
+  const UNSOURCED_SWEEPING_STAT_RE =
+    /\b(?:[5-9]\d|100)(?:\.\d+)?%\s+of\s+(?:studies|scientists|experts|researchers|doctors|economists|people|citizens|users|all)\b/i;
+  const NAMED_EMPIRICAL_SOURCE_RE =
+    /\b(?:WHO|CDC|OECD|Pew|UNESCO|IEEE|ACM|Nature|Science|Lancet|NEJM|Harvard|MIT|Stanford|Oxford|Bureau|Census|meta-analysis|19\d\d|20[0-2]\d)\b/i;
+  const HEDGING_PLATITUDE_RE =
+    /\b(?:both sides have (?:good|valid|strong|fair|reasonable) points|both sides have merit|there are pros and cons to both|it (?:really )?depends on (?:how you look at it|your perspective|the context|the situation)|everyone has their own opinion|no right or wrong answer|valid arguments on both sides)\b/i;
+  const CAUSAL_MECHANISM_RE =
+    /\b(?:because|therefore|consequently|causes?|leads? to|results? in|incentiv(?:e|es|ize|izes)|reduces?|increases?|prevents?|forces?|mechanism|trade-?off|cost|audit|enforce(?:ment)?|liability|scarcity|monopoly|benchmark|chunki|shuning uchun|sababli|natijada|oqibatda|kamaytiradi|oshiradi|oldini oladi|mexanizm|xarajat|javobgarlik)\b|(?:чунки|шунинг учун|сабабли|натижада|оқибатда|камайтиради|оширади|олдини олади|механизм|харажат|жавобгарлик)/i;
   const OFF_TOPIC_EXPLANATION_RE =
-    /off[- ]?topic|off[- ]?side|unrelated|different topic|wrong (?:topic|side)|rather than the (?:assigned|core|[^.]{0,30}debate)/i;
+    /off[- ]?topic|off[- ]?side|unrelated|different topic|wrong (?:topic|side)|does not (?:address|engage) the (?:topic|proposition|debate)|rather than the (?:assigned|core|[^.]{0,30}debate)|mavzudan tashqari|mavzuga aloqador emas|мавзудан ташқари|мавзуга алоқадор эмас/i;
+
+  const userTurns = input.pre_pass.indexed_turns.filter(
+    (t) => t.speaker === 'user',
+  );
+  const pureHedgingTurnCodes = new Set<string>();
+  let hasDeterministicFabricatedStat = false;
+  for (const ut of userTurns) {
+    if (
+      UNSOURCED_SWEEPING_STAT_RE.test(ut.content) &&
+      !NAMED_EMPIRICAL_SOURCE_RE.test(ut.content)
+    ) {
+      hasDeterministicFabricatedStat = true;
+    }
+    if (
+      HEDGING_PLATITUDE_RE.test(ut.content) &&
+      !CAUSAL_MECHANISM_RE.test(ut.content)
+    ) {
+      pureHedgingTurnCodes.add(ut.turn_code);
+    }
+  }
+  const allUserTurnsPureHedging =
+    userTurns.length > 0 && pureHedgingTurnCodes.size === userTurns.length;
   const POSITIVE_QUALIFICATIONS = new Set([
     'brilliant',
     'tricky',
@@ -277,19 +422,46 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     });
 
     let finalQualification = evaluated.qualification;
-    // Deterministic STEELMAN off-topic / unaddressed guard:
+    const isOffTopicMove =
+      !obs.on_assigned_side ||
+      (obs.round === 'STEELMAN'
+        ? bands.steelman === 0 && OFF_TOPIC_EXPLANATION_RE.test(obs.explanation)
+        : OFF_TOPIC_EXPLANATION_RE.test(obs.explanation));
+
+    if (isOffTopicMove) {
+      offTopicMoveCount += 1;
+      roundMoveStats[obs.round].offTopic += 1;
+    } else {
+      onSideMoveCount += 1;
+      roundMoveStats[obs.round].onSide += 1;
+    }
+
+    // Deterministic ALL-ROUNDS off-topic guard:
+    // Any turn in ROUND_1, ROUND_2, or STEELMAN marked off-side/off-topic can
+    // NEVER receive positive move credit (`brilliant`/`tricky`/`best`/`good`/`textbook`).
+    if (isOffTopicMove && POSITIVE_QUALIFICATIONS.has(finalQualification)) {
+      finalQualification = 'blunder';
+    }
+
+    // Deterministic STEELMAN unaddressed guard:
     // If eval_perspective gave 0/4 across all steelman_flags on a substantive STEELMAN turn,
-    // never award positive move credit (`best`/`tricky`/`brilliant`/`good`/`textbook`).
+    // never award positive move credit.
     if (
       obs.round === 'STEELMAN' &&
       bands.steelman === 0 &&
       hasSubstantiveSteelmanTurn &&
       POSITIVE_QUALIFICATIONS.has(finalQualification)
     ) {
-      finalQualification =
-        !obs.on_assigned_side || OFF_TOPIC_EXPLANATION_RE.test(obs.explanation)
-          ? 'blunder'
-          : 'inaccuracy';
+      finalQualification = isOffTopicMove ? 'blunder' : 'inaccuracy';
+    }
+
+    // Deterministic hedging/platitude guard: pure "both sides have good points"
+    // turns without any causal mechanism never earn positive move credit.
+    if (
+      pureHedgingTurnCodes.has(obs.turn_code) &&
+      POSITIVE_QUALIFICATIONS.has(finalQualification)
+    ) {
+      finalQualification = 'inaccuracy';
     }
 
     if (
@@ -307,6 +479,7 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
       primaryAssignedTurnIds.add(obs.turn_id);
     }
 
+    // Strict verbatim quote grounding strictly against USER turns only (never unverified text)
     const citedUserBody =
       userTurnContentByCode.get(obs.turn_code) ??
       userTurnContentById.get(obs.turn_id) ??
@@ -314,7 +487,7 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     const groundedQuote =
       citedUserBody !== null
         ? groundQuoteExcerpt(obs.quote_excerpt, citedUserBody)
-        : obs.quote_excerpt;
+        : null;
 
     rawAnnotations.push({
       turn_id: evaluated.is_omission ? null : obs.turn_id,
@@ -349,8 +522,18 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     }
   }
 
-  // Deterministic cross-cap on evidence when fabricated statistics / evidence blunder occurred
-  if (hasFabricatedEvidenceBlunder) {
+  // Deterministic cross-cap on evidence when fabricated statistics / unsupported
+  // sweeping authority claims occurred (caught by eval_logic, eval_evidence, or
+  // deterministic user-turn scan).
+  const hasEvalEvidenceUnsupportedFlag =
+    input.eval_evidence.unsupported_claim_citations.length > 0 &&
+    !input.eval_evidence.evidence_flags
+      .avoids_unsupported_sweeping_generalizations;
+  if (
+    hasFabricatedEvidenceBlunder ||
+    hasEvalEvidenceUnsupportedFlag ||
+    hasDeterministicFabricatedStat
+  ) {
     const hasOtherStrongEvidence =
       input.eval_evidence.strong_evidence_citations.length > 0;
     const maxEvidenceBand: SkillBand = hasOtherStrongEvidence ? 2 : 1;
@@ -359,16 +542,50 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     }
   }
 
-  // Prevent mislabeling substantive debates as logic=0 ("Unaddressed") when user wrote
-  // substantial reasoning (>= 40 words) and at least one non-blunder move exists.
-  const hasNonBlunderMove = rawAnnotations.some(
-    (a) => !a.is_omission && a.qualification !== 'blunder',
+  // Deterministic hedging/platitude cap: if EVERY user turn is vague hedging
+  // ("both sides have good points / it depends") with zero causal mechanism,
+  // cap all 6 bands at <= 1 (Emerging max) so platitudes never inflate scores.
+  if (allUserTurnsPureHedging) {
+    for (const dim of SKILL_DIMENSIONS) {
+      bands[dim] = Math.min(bands[dim], 1) as SkillBand;
+    }
+  }
+
+  // Detect completely off-topic debate (all user moves off-topic / zero on-side moves)
+  const allRoundsOffTopic =
+    offTopicMoveCount > 0 && onSideMoveCount === 0;
+  const isRoundOffTopic = (round: DebateRound): boolean =>
+    roundMoveStats[round].offTopic > 0 && roundMoveStats[round].onSide === 0;
+
+  if (isRoundOffTopic('STEELMAN')) {
+    bands.steelman = 0;
+  }
+
+  if (allRoundsOffTopic) {
+    // Never award vacuous credit from negative-absence flags on off-topic submissions
+    bands.clarity = 0;
+    bands.evidence = 0;
+    bands.logic = 0;
+    bands.pushback = 0;
+    bands.steelman = 0;
+    bands.consistency = 0;
+  }
+
+  // Prevent mislabeling substantive, on-topic debates as logic=0 ("Unaddressed") when
+  // user wrote substantial on-topic reasoning (>= 40 words) and at least one on-side non-blunder move exists.
+  const hasOnSideNonBlunderMove = rawAnnotations.some(
+    (a) =>
+      !a.is_omission &&
+      a.qualification !== 'blunder' &&
+      !OFF_TOPIC_EXPLANATION_RE.test(a.explanation),
   );
   if (
+    !allRoundsOffTopic &&
     bands.logic === 0 &&
     !noUserContent &&
     input.pre_pass.total_user_words >= 40 &&
-    hasNonBlunderMove
+    hasOnSideNonBlunderMove &&
+    onSideMoveCount > 0
   ) {
     bands.logic = 1;
   }
@@ -481,7 +698,9 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     annotationXp,
     SCORING_CONFIG_V1.maxAnnotationXpPerDebate,
   );
-  const xp_awarded = roundXp + completionBonus + cappedAnnotationXp;
+  const xp_awarded = allRoundsOffTopic
+    ? 0
+    : roundXp + completionBonus + cappedAnnotationXp;
 
   // 4. Flat server-side checklist flags snapshot (never exposed in client DTO)
   const checklist_flags: Record<string, boolean> = {
@@ -494,32 +713,57 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
   };
 
   // 5. Client-safe ThinkingReportDTO (strips internal confidence, raw flags, etc.)
+  const locale: Locale = input.locale ?? 'en';
+  const fallbackCopy = AGGREGATOR_FALLBACK_COPY[locale] ?? AGGREGATOR_FALLBACK_COPY.en;
+  const sanitizeCtx = {
+    positionALabel: input.topic?.position_a_label,
+    positionBLabel: input.topic?.position_b_label,
+    locale,
+  };
+
   const dimensions = {} as Record<SkillDimension, DimensionReportViewDTO>;
   for (const dim of SKILL_DIMENSIONS) {
     const band = bands[dim];
+    const rawSummary = allRoundsOffTopic
+      ? fallbackCopy.unaddressedOffTopicDim
+      : band === 0
+        ? fallbackCopy.notEnoughEvidenceDim
+        : (input.reflection_writer?.dimension_summaries[dim] ??
+          defaultDimensionSummary(dim, band, locale));
     dimensions[dim] = {
       dimension: dim,
       band,
       label: getSkillBandLabel(band),
-      summary:
-        input.reflection_writer?.dimension_summaries[dim] ??
-        defaultDimensionSummary(dim, band),
+      summary: sanitizeReportProse(rawSummary, {
+        ...sanitizeCtx,
+        stripBandPrefix: true,
+      }),
     };
   }
 
-  const clientAnnotations: AnnotationViewDTO[] = rawAnnotations.map((ann) => ({
-    turn_id: ann.turn_id,
-    turn_code: ann.turn_code,
-    round: ann.round,
-    qualification: ann.qualification,
-    symbol: QUALIFICATION_METADATA[ann.qualification].symbol,
-    is_primary: ann.is_primary,
-    is_omission: ann.is_omission,
-    quote_excerpt: ann.quote_excerpt,
-    explanation: ann.explanation,
-    dimension_tags: ann.dimension_tags,
-  }));
+  const sanitizedAnnotations: PersistedAnnotationRecord[] = rawAnnotations.map(
+    (ann) => ({
+      ...ann,
+      explanation: sanitizeReportProse(ann.explanation, sanitizeCtx),
+    }),
+  );
 
+  const clientAnnotations: AnnotationViewDTO[] = sanitizedAnnotations.map(
+    (ann) => ({
+      turn_id: ann.turn_id,
+      turn_code: ann.turn_code,
+      round: ann.round,
+      qualification: ann.qualification,
+      symbol: QUALIFICATION_METADATA[ann.qualification].symbol,
+      is_primary: ann.is_primary,
+      is_omission: ann.is_omission,
+      quote_excerpt: ann.quote_excerpt,
+      explanation: ann.explanation,
+      dimension_tags: ann.dimension_tags,
+    }),
+  );
+
+  const unaddressedRoundMsg = fallbackCopy.unaddressedRound;
   const client_report: ThinkingReportDTO = {
     evaluation_id: input.evaluation_id,
     debate_id: input.debate_id,
@@ -531,26 +775,59 @@ export function aggregateEvaluation(input: AggregatorInput): AggregatorResult {
     },
     dimensions,
     annotations: clientAnnotations,
-    cross_side_summary: {
-      headline:
-        input.reflection_writer?.headline ??
-        'Balanced practice across both assigned positions and steelman synthesis.',
-      strongest_round1_point:
-        input.reflection_writer?.strongest_round1_point ?? '',
-      strongest_round2_point:
-        input.reflection_writer?.strongest_round2_point ?? '',
-      steelman_takeaway: input.reflection_writer?.steelman_takeaway ?? '',
-      next_practice_focus: input.reflection_writer?.next_practice_focus ?? '',
-    },
+    cross_side_summary: allRoundsOffTopic
+      ? {
+          headline: fallbackCopy.offTopicHeadline,
+          strongest_round1_point: unaddressedRoundMsg,
+          strongest_round2_point: unaddressedRoundMsg,
+          steelman_takeaway: unaddressedRoundMsg,
+          next_practice_focus: fallbackCopy.offTopicNextFocus,
+        }
+      : {
+          headline: sanitizeReportProse(
+            input.reflection_writer?.headline ?? fallbackCopy.defaultHeadline,
+            sanitizeCtx,
+          ),
+          strongest_round1_point:
+            input.pre_pass.round_metrics.ROUND_1.user_turn_count === 0 ||
+            isRoundOffTopic('ROUND_1')
+              ? unaddressedRoundMsg
+              : sanitizeReportProse(
+                  input.reflection_writer?.strongest_round1_point ?? '',
+                  sanitizeCtx,
+                ),
+          strongest_round2_point:
+            input.pre_pass.round_metrics.ROUND_2.user_turn_count === 0 ||
+            isRoundOffTopic('ROUND_2')
+              ? unaddressedRoundMsg
+              : sanitizeReportProse(
+                  input.reflection_writer?.strongest_round2_point ?? '',
+                  sanitizeCtx,
+                ),
+          steelman_takeaway:
+            input.pre_pass.round_metrics.STEELMAN.user_turn_count === 0 ||
+            isRoundOffTopic('STEELMAN')
+              ? unaddressedRoundMsg
+              : sanitizeReportProse(
+                  input.reflection_writer?.steelman_takeaway ?? '',
+                  sanitizeCtx,
+                ),
+          next_practice_focus: sanitizeReportProse(
+            input.reflection_writer?.next_practice_focus ?? '',
+            sanitizeCtx,
+          ),
+        },
     xp_awarded,
-    newly_unlocked_achievements: input.newly_unlocked_achievements ?? [],
+    newly_unlocked_achievements: allRoundsOffTopic
+      ? []
+      : (input.newly_unlocked_achievements ?? []),
     created_at: input.created_at,
   };
 
   return {
     bands,
     overall_confidence,
-    annotations: rawAnnotations,
+    annotations: sanitizedAnnotations,
     xp_awarded,
     checklist_flags,
     client_report,

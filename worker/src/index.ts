@@ -230,6 +230,7 @@ export function createApp(deps?: AppFactoryDependencies) {
   const authMiddleware = createAuthMiddleware(deps?.authOptions);
   app.use('/api/me', authMiddleware);
   app.use('/api/me/*', authMiddleware);
+  app.use('/api/topics', authMiddleware);
   app.use('/api/topics/*', authMiddleware);
   app.use('/api/debates', authMiddleware);
   app.use('/api/debates/*', authMiddleware);

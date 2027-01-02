@@ -158,10 +158,13 @@ export function validateCitationCodes(
   };
 }
 
+const APOSTROPHE_VARIANTS_RE = /['\u2018\u2019\u02BB\u02BC`\u02B9\u02CA\u00B4]/g;
+
 function normalizeForEchoCheck(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(APOSTROPHE_VARIANTS_RE, "'")
+    .replace(/[^\p{L}\p{N}'\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -382,8 +385,8 @@ export function sanitizeReflectionUserCitations(
 function normalizeForQuoteMatch(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
+    .replace(APOSTROPHE_VARIANTS_RE, "'")
+    .replace(/[\u201C\u201D\u00AB\u00BB]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
@@ -392,18 +395,69 @@ function normalizeForQuoteMatch(text: string): string {
 function stripOuterQuotes(text: string): string {
   return text
     .trim()
-    .replace(/^["'\u201C\u2018]+/, '')
-    .replace(/["'\u201D\u2019]+$/, '')
+    .replace(/^["'\u201C\u2018\u00AB]+/, '')
+    .replace(/["'\u201D\u2019\u00BB]+$/, '')
     .replace(/^\.{3}|…/, '')
     .replace(/\.{3}$|…$/, '')
     .trim();
 }
 
 /**
+ * Extracts the exact verbatim slice from `userTurnBody` corresponding to a
+ * normalized match, preserving the user's original apostrophes and casing
+ * without mutating their authored text.
+ */
+function sliceOriginalSubstring(
+  userTurnBody: string,
+  normExcerpt: string,
+): string | null {
+  const indexMap: number[] = [];
+  let norm = '';
+  let prevWasSpace = false;
+
+  for (let i = 0; i < userTurnBody.length; i += 1) {
+    const rawCh = userTurnBody[i]!;
+    if (/\s/.test(rawCh)) {
+      if (norm.length > 0 && !prevWasSpace) {
+        norm += ' ';
+        indexMap.push(i);
+        prevWasSpace = true;
+      }
+      continue;
+    }
+    prevWasSpace = false;
+    let mapped = rawCh.toLowerCase();
+    if (APOSTROPHE_VARIANTS_RE.test(mapped)) {
+      mapped = "'";
+    }
+    APOSTROPHE_VARIANTS_RE.lastIndex = 0;
+    if (mapped === '\u201C' || mapped === '\u201D' || mapped === '\u00AB' || mapped === '\u00BB') {
+      mapped = '"';
+    } else if (mapped === '\u2013' || mapped === '\u2014') {
+      mapped = '-';
+    }
+    for (let j = 0; j < mapped.length; j += 1) {
+      norm += mapped[j]!;
+      indexMap.push(i);
+    }
+  }
+
+  const trimmedNorm = norm.trimEnd();
+  const matchIdx = trimmedNorm.indexOf(normExcerpt);
+  if (matchIdx < 0) return null;
+
+  const startOrig = indexMap[matchIdx];
+  const endOrig = indexMap[matchIdx + normExcerpt.length - 1];
+  if (startOrig === undefined || endOrig === undefined) return null;
+
+  return userTurnBody.slice(startOrig, endOrig + 1).trim();
+}
+
+/**
  * Deterministically verifies that a model-supplied `quote_excerpt` appears as
- * a normalized case-insensitive substring inside the cited user turn's body.
- * Returns the cleaned verbatim excerpt if grounded, or `null` if hallucinated
- * (preferring `null` over misquoting the user).
+ * a normalized case-insensitive substring inside the cited user turn's body
+ * (normalizing apostrophe variants ', ’, ʻ, ʼ, `, ʹ ONLY for matching, while
+ * returning the user's original verbatim slice so user text is never mutated).
  */
 export function groundQuoteExcerpt(
   excerpt: string | null | undefined,
@@ -418,6 +472,13 @@ export function groundQuoteExcerpt(
   if (!normExcerpt || !normBody) return null;
 
   if (normBody.includes(normExcerpt)) {
+    const originalSlice = sliceOriginalSubstring(userTurnBody, normExcerpt);
+    if (
+      originalSlice &&
+      originalSlice.toLowerCase() !== cleaned.toLowerCase()
+    ) {
+      return originalSlice;
+    }
     return cleaned;
   }
 
